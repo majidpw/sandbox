@@ -121,10 +121,12 @@ jobs:
           tool-cache: false
           android: true
           large-packages: false
-      - uses: actions/cache@v6
+      # Restore the newest Unity Library; it is saved again at the end of the job even when the
+      # build fails, so retries reuse imported assets and compiled shaders.
+      - uses: actions/cache/restore@v6
         with:
           path: Library
-          key: Library-test-${{ hashFiles('Assets/**', 'Packages/**', 'ProjectSettings/**') }}
+          key: Library-test-${{ hashFiles('Assets/**', 'Packages/**', 'ProjectSettings/**') }}-${{ github.run_id }}
           restore-keys: Library-test-
       - uses: game-ci/unity-test-runner@v4
         id: tests
@@ -146,6 +148,11 @@ jobs:
         with:
           name: evidence-unity-tests
           path: test-results
+      - uses: actions/cache/save@v6
+        if: always() && !cancelled()
+        with:
+          path: Library
+          key: Library-test-${{ hashFiles('Assets/**', 'Packages/**', 'ProjectSettings/**') }}-${{ github.run_id }}
 
   apk:
     name: Build QuestSandbox.apk (Android ARM64 IL2CPP)
@@ -160,10 +167,12 @@ jobs:
           tool-cache: false
           android: false   # keep the runner's SDK build-tools for apksigner/aapt2
           large-packages: false
-      - uses: actions/cache@v6
+      # Restore the newest Unity Library; it is saved again at the end of the job even when the
+      # build fails, so retries reuse imported assets and compiled shaders.
+      - uses: actions/cache/restore@v6
         with:
           path: Library
-          key: Library-Android-${{ hashFiles('Assets/**', 'Packages/**', 'ProjectSettings/**') }}
+          key: Library-Android-${{ hashFiles('Assets/**', 'Packages/**', 'ProjectSettings/**') }}-${{ github.run_id }}
           restore-keys: Library-Android-
       # Pass 1: apply XR/player settings, scripting defines and input handling, then exit.
       # The build must start in a fresh editor so editor and player compile with the same
@@ -245,6 +254,11 @@ jobs:
             out/apk-inspection.txt
             out/unity-build-summary.txt
           if-no-files-found: error
+      - uses: actions/cache/save@v6
+        if: always() && !cancelled()
+        with:
+          path: Library
+          key: Library-Android-${{ hashFiles('Assets/**', 'Packages/**', 'ProjectSettings/**') }}-${{ github.run_id }}
 
   report:
     name: Installation guide + verification report
