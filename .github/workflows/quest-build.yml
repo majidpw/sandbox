@@ -165,7 +165,28 @@ jobs:
           path: Library
           key: Library-Android-${{ hashFiles('Assets/**', 'Packages/**', 'ProjectSettings/**') }}
           restore-keys: Library-Android-
-      - uses: game-ci/unity-builder@v6
+      # Pass 1: apply XR/player settings, scripting defines and input handling, then exit.
+      # The build must start in a fresh editor so editor and player compile with the same
+      # defines (otherwise: "script class layout is incompatible between the editor and the player").
+      - name: Configure project (Unity pass 1)
+        uses: game-ci/unity-builder@v6
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          unityVersion: ${{ env.UNITY_VERSION }}
+          customImage: ${{ env.UNITY_IMAGE }}
+          targetPlatform: Android
+          buildName: QuestSandbox
+          buildsPath: build
+          buildMethod: QuestSandbox.Editor.QuestBuild.ConfigureCI
+          manualExit: true
+          versioning: None
+          allowDirtyBuild: true
+      - name: Build APK (Unity pass 2)
+        uses: game-ci/unity-builder@v6
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
@@ -182,6 +203,7 @@ jobs:
           buildMethod: QuestSandbox.Editor.QuestBuild.BuildCI
           manualExit: true
           versioning: None
+          allowDirtyBuild: true
           androidKeystoreName: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && 'release.keystore' || '' }}
           androidKeystoreBase64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           androidKeystorePass: ${{ secrets.ANDROID_KEYSTORE_PASS }}
