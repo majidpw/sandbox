@@ -16,7 +16,8 @@ from glbcheck import check  # noqa: E402
 
 PACKAGE = 'com.localsandbox.questcharacter'
 REMOTE = f'/sdcard/Android/data/{PACKAGE}/files/Models'
-SAFE_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._ ()-]{0,120}\.glb$')
+SAFE_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._ ()-]{0,120}\.(glb|png)$')
+KINDS = {'character': '', 'outfit': '/Outfits', 'hair': '/Hair', 'overlay': '/Overlays'}
 
 
 class TransferError(Exception):
@@ -45,7 +46,7 @@ def find_adb(hint=None):
 def safe_name(name):
     name = pathlib.PurePath(name).name
     if not SAFE_NAME.match(name):
-        raise TransferError(f'Unsupported file name "{name}". Use letters, digits, space, . _ - ( ) and the .glb extension.')
+        raise TransferError(f'Unsupported file name "{name}". Use letters, digits, space, . _ - ( ) and .glb (or .png for overlays).')
     return name
 
 
@@ -97,17 +98,28 @@ class Adb:
                 items.append({'name': parts[-1], 'bytes': int(parts[4]) if parts[4].isdigit() else None})
         return items
 
-    def push(self, path):
+    def push(self, path, kind='character'):
+        """kind: character | outfit | hair (GLB) or overlay (PNG tattoo/wrinkle/vein layer)."""
         path = pathlib.Path(path)
         name = safe_name(path.name)
-        report = check(path)  # never send invalid or externally linked files
+        if kind not in KINDS:
+            raise TransferError(f'Unknown kind {kind}')
+        if kind == 'overlay':
+            if path.suffix.lower() != '.png' or path.read_bytes()[:8] != b'\x89PNG\r\n\x1a\n':
+                raise TransferError('Overlays must be PNG images named <Material>__<label>.png')
+            report = {'overlay': name, 'bytes': path.stat().st_size}
+        else:
+            if path.suffix.lower() != '.glb':
+                raise TransferError('Characters, outfits and hair must be .glb')
+            report = check(path)  # never send invalid or externally linked files
+        folder = REMOTE + KINDS[kind]
         self.require_device()
-        self.run('shell', f"mkdir -p '{REMOTE}'")
-        self.run('push', str(path), f'{REMOTE}/{name}')
-        size = self.run('shell', f"stat -c %s '{REMOTE}/{name}'", check_rc=False).strip()
+        self.run('shell', f"mkdir -p '{folder}'")
+        self.run('push', str(path), f'{folder}/{name}')
+        size = self.run('shell', f"stat -c %s '{folder}/{name}'", check_rc=False).strip()
         if size != str(path.stat().st_size):
             raise TransferError(f'Size check failed for {name} (device reports {size or "nothing"}).')
-        report['remote'] = f'{REMOTE}/{name}'
+        report['remote'] = f'{folder}/{name}'
         return report
 
     def delete(self, name):
@@ -129,7 +141,7 @@ def cli(argv, command=None):
     p.add_argument('--adb'); p.add_argument('--serial')
     s = p.add_subparsers(dest='cmd', required=True)
     s.add_parser('devices'); s.add_parser('status'); s.add_parser('list')
-    a = s.add_parser('push'); a.add_argument('files', nargs='+')
+    a = s.add_parser('push'); a.add_argument('files', nargs='+'); a.add_argument('--kind', choices=list(KINDS), default='character')
     d = s.add_parser('delete'); d.add_argument('name')
     i = s.add_parser('install'); i.add_argument('apk')
     args = p.parse_args(argv)
@@ -145,8 +157,8 @@ def cli(argv, command=None):
                 print(f"{m['name']}\t{m['bytes']}")
         elif args.cmd == 'push':
             for f in args.files:
-                r = adb.push(f)
-                print(f"Pushed {pathlib.Path(f).name}: {r['triangles']} triangles, {r['skins']} skin(s) -> {r['remote']}")
+                r = adb.push(f, args.kind)
+                print(f"Pushed {pathlib.Path(f).name} -> {r['remote']}" + (f" ({r['triangles']} triangles, {r['skins']} skin(s))" if 'triangles' in r else ''))
             print('In the headset: Refresh, then Next/Previous and Load GLB.')
         elif args.cmd == 'delete':
             print(adb.delete(args.name))
@@ -181,7 +193,9 @@ def gui():
 
     bar = ttk.Frame(frame); bar.pack(anchor='w', pady=6)
     ttk.Button(bar, text='Check headset', command=lambda: task(lambda a: {'device': a.require_device(), 'app_installed': a.app_installed()})).pack(side='left', padx=(0, 8))
-    ttk.Button(bar, text='Send GLB…', command=lambda: [task(lambda a, f=f: a.push(f)) for f in filedialog.askopenfilenames(filetypes=[('Binary glTF', '*.glb')])]).pack(side='left', padx=(0, 8))
+    for label, kind, types in [('Send character…', 'character', [('Binary glTF', '*.glb')]), ('Send outfit…', 'outfit', [('Binary glTF', '*.glb')]),
+                               ('Send hair…', 'hair', [('Binary glTF', '*.glb')]), ('Send overlay…', 'overlay', [('PNG overlay', '*.png')])]:
+        ttk.Button(bar, text=label, command=lambda k=kind, t=types: [task(lambda a, f=f: a.push(f, k)) for f in filedialog.askopenfilenames(filetypes=t)]).pack(side='left', padx=(0, 8))
     ttk.Button(bar, text='List headset models', command=lambda: task(lambda a: a.list_models())).pack(side='left', padx=(0, 8))
     ttk.Button(bar, text='Install APK…', command=lambda: (lambda f: f and task(lambda a: a.install(f)))(filedialog.askopenfilename(filetypes=[('Android package', '*.apk')]))).pack(side='left')
     log.pack(fill='both', expand=True)

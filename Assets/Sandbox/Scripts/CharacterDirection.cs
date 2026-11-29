@@ -148,6 +148,7 @@ public sealed class CharacterDirection : MonoBehaviour {
             }
         }
         // Eyes are visual-only bones: safe to aim in every mode.
+        if(!lookAt.HasValue&&SandboxSettings.IdleLife&&GetComponent<IdleLife>())return; // IdleLife owns eyes while gaze is neutral
         AimEye(map.LeftEye,leftEyeRest,lookAt,faceForward);
         AimEye(map.RightEye,rightEyeRest,lookAt,faceForward);
     }

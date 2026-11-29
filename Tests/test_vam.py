@@ -134,7 +134,7 @@ class PipelineTest(unittest.TestCase):
 
     def test_character_faces_plus_z_on_floor(self):
         doc, decoded = gltf_io.unity_meshes(self.report['output'])
-        body = next(p for p in decoded if p[0].startswith('Genesis2'))
+        body = next(p for p in decoded if p[0].startswith('body:Genesis2'))
         self.assertAlmostEqual(float(body[1][:, 1].min()), 0.0, places=4)
         n = doc['nodes']; names = [x['name'] for x in n]
         self.assertTrue(any(x.startswith('hair_auto_') for x in names))
@@ -159,6 +159,20 @@ class PipelineTest(unittest.TestCase):
         statuses = {(t['region'], t['kind']): t['status'] for t in report['preset_textures']}
         self.assertEqual(statuses[('face', 'diffuse')], 'resolved'); self.assertEqual(statuses[('face', 'normal')], 'missing')
         self.assertEqual(statuses[('limbs', 'diffuse')], 'resolved')
+
+    def test_outfit_only_export_keeps_skeleton(self):
+        r = pipeline.convert(self.qsx, self.dir / 'out' / 'Outfit.glb', pipeline.Options(weights='envelope', previews=False, export='outfit'))
+        self.assertEqual(r['status'], 'ok', r.get('error'))
+        doc, decoded = gltf_io.unity_meshes(r['output'])
+        self.assertEqual(sorted({n for n, *_ in decoded}), ['cloth:Shirt', 'cloth:Skirt'])
+        self.assertEqual(len(doc['skins'][0]['joints']), len(qsx.load(self.qsx).bones) + 12)   # body bones + hair chains
+        names = {n['name'] for n in doc['nodes']}
+        self.assertIn('hip', names)   # same skeleton names as the character, so the APK can bind it
+
+    def test_mesh_names_carry_kind(self):
+        doc, decoded = gltf_io.unity_meshes(self.report['output'])
+        kinds = {n.split(':')[0] for n, *_ in decoded}
+        self.assertEqual(kinds, {'body', 'cloth', 'hair', 'lashes'})
 
     def test_preset_without_base_fails_clearly(self):
         r = pipeline.convert(self.var, self.dir / 'out' / 'nobase.glb', pipeline.Options(vam_root=str(self.vam)))

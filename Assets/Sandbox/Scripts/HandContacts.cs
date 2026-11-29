@@ -115,10 +115,13 @@ public sealed class HandContacts : MonoBehaviour {
         for (int i = 0; i < n; i++) {
             var c = nearby[i]; var button = c.GetComponentInParent<WorldButton>();
             if (button) { button.Press(); return; }
-            var rb = c.attachedRigidbody; if (!rb || rb.isKinematic || GrabRegistry.held.Contains(rb)) continue;
+            var rb = c.attachedRigidbody; if (!rb || GrabRegistry.held.Contains(rb)) continue;
+            if (rb.isKinematic && !rb.GetComponent<Grabbable>()) continue; // frozen props stay grabbable
             float d = (c.ClosestPoint(point) - point).sqrMagnitude; if (d < distance) { best = rb; distance = d; }
         }
         if (!best) return;
+        var grab = best.GetComponent<Grabbable>();
+        if (grab) { grab.OnGrabbed(); grab.SnapTo(point, rotation); }
         held = anchor.gameObject.AddComponent<FixedJoint>(); held.connectedBody = best;
         held.breakForce = 220; held.breakTorque = 60; held.enableCollision = false;
         grabbed = best; GrabRegistry.held.Add(best);
@@ -127,6 +130,12 @@ public sealed class HandContacts : MonoBehaviour {
     }
 
     Pose World(Pose p) => new Pose(trackingSpace.TransformPoint(p.position), trackingSpace.rotation * p.rotation);
+    // Lowest tracked point of this hand (fingertips/palm) or controller, for floor calibration.
+    public Vector3? LowestPoint() {
+        Vector3? best = null;
+        for (int i = 0; i < poses.Length; i++) if (valid[i] && (!best.HasValue || poses[i].position.y < best.Value.y)) best = poses[i].position;
+        return best;
+    }
 
     void FixedUpdate() {
         if (!anchor) return;
@@ -164,7 +173,11 @@ public sealed class HandContacts : MonoBehaviour {
         if (grabbed) {
             // Throw with the averaged hand velocity (bounded).
             var v = Vector3.zero; foreach (var h in velocityHistory) v += h; v /= velocityHistory.Length;
-            if (held && !grabbed.isKinematic) grabbed.linearVelocity = Vector3.ClampMagnitude(v, 6f);
+            var grab = grabbed.GetComponent<Grabbable>();
+            if (held) Destroy(held);
+            held = null;
+            bool frozen = grab && grab.OnReleased();
+            if (!frozen && !grabbed.isKinematic) grabbed.linearVelocity = Vector3.ClampMagnitude(v, 6f);
             if (grabbedColliders != null) foreach (var pc in proxyColliders) foreach (var gc in grabbedColliders) if (gc && pc) Physics.IgnoreCollision(pc, gc, false);
             GrabRegistry.held.Remove(grabbed);
         }

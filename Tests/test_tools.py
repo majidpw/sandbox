@@ -42,13 +42,24 @@ class TransferTest(unittest.TestCase):
         self.adb.delete('Robot.glb')
         self.assertEqual(self.adb.list_models(), [])
 
+    def test_push_outfit_and_overlay_subfolders(self):
+        self.adb.push(ROOT / 'Samples/Robot.glb', 'outfit')
+        self.assertTrue((self.dev / transfer.REMOTE.lstrip('/') / 'Outfits' / 'Robot.glb').is_file())
+        png = pathlib.Path(self.tmp.name) / 'Body__Tattoo.png'
+        from PIL import Image
+        Image.new('RGBA', (8, 8), (0, 0, 0, 0)).save(png)
+        self.adb.push(png, 'overlay')
+        self.assertTrue((self.dev / transfer.REMOTE.lstrip('/') / 'Overlays' / 'Body__Tattoo.png').is_file())
+        fake = pathlib.Path(self.tmp.name) / 'x.png'; fake.write_bytes(b'not png')
+        self.assertRaises(transfer.TransferError, self.adb.push, fake, 'overlay')
+
     def test_rejects_invalid_glb_before_transfer(self):
         bad = pathlib.Path(self.tmp.name) / 'bad.glb'; bad.write_bytes(b'not a glb')
         self.assertRaises(ValueError, self.adb.push, bad)
         self.assertFalse(self.dev.exists())
 
     def test_rejects_unsafe_names(self):
-        for name in ['x;rm -rf.glb', "a'b.glb", 'model.fbx', '.hidden.glb']:
+        for name in ['x;rm -rf.glb', "a'b.glb", 'model.fbx', '.hidden.glb', 'x.exe']:
             self.assertRaises(transfer.TransferError, transfer.safe_name, name)
         self.assertEqual(transfer.safe_name('../dir/Robot v2 (1).glb'), 'Robot v2 (1).glb')
 

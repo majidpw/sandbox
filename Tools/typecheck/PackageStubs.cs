@@ -9,7 +9,16 @@ namespace UnityEngine.XR.Hands {
  public struct XRHand { public bool isTracked {get; internal set;} public XRHandJoint GetJoint(XRHandJointID id)=>default; }
  public class XRHandSubsystem : UnityEngine.ISubsystem { public XRHand leftHand=>default; public XRHand rightHand=>default; public bool running=>false; public void Start(){} public void Stop(){} public void Destroy(){} }
 }
-namespace UnityEngine.XR.ARFoundation { public class ARCameraManager : MonoBehaviour {} public class ARSession : MonoBehaviour {} }
+namespace UnityEngine.XR.ARSubsystems {
+ [Flags] public enum PlaneDetectionMode { None = 0, Horizontal = 1, Vertical = 2, NotAxisAligned = 4 }
+ [Flags] public enum PlaneClassifications : uint { None = 0, WallFace = 1u << 4, Floor = 1u << 2, Ceiling = 1u << 3, Table = 1u << 8, InvisibleWallFace = 1u << 9 }
+}
+namespace UnityEngine.XR.ARFoundation {
+ public class ARCameraManager : MonoBehaviour {} public class ARSession : MonoBehaviour {}
+ public class ARPlane : MonoBehaviour { public UnityEngine.XR.ARSubsystems.PlaneClassifications classifications => default; public Vector3 center => default; public Vector2 size => default; public Vector3 normal => default; }
+ public struct TrackableCollection<T> : IEnumerable<T> { public IEnumerator<T> GetEnumerator() => null; System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => null; }
+ public class ARPlaneManager : MonoBehaviour { public UnityEngine.XR.ARSubsystems.PlaneDetectionMode requestedDetectionMode { get; set; } public TrackableCollection<ARPlane> trackables => default; }
+}
 namespace Unity.XR.CoreUtils {
  public class XROrigin : MonoBehaviour { public enum TrackingOriginMode { NotSpecified, Device, Floor }
   public Camera Camera {get;set;} public GameObject CameraFloorOffsetObject {get;set;} public TrackingOriginMode RequestedTrackingOriginMode {get;set;} }

@@ -203,6 +203,7 @@ def build_parser():
     v.add_argument('--expression', action='append', default=[], help='VaM url or path of an expression .vmi (repeatable)')
     v.add_argument('--no-hair-bones', action='store_true'); v.add_argument('--no-clothing-fit', action='store_true')
     v.add_argument('--no-preview', action='store_true')
+    v.add_argument('--export', choices=['full', 'outfit', 'hair'], default='full', help='full character, or outfit/hair only for swapping in the APK')
     w = s.add_parser('vam-deps', help='List what a VaM preset/package references and whether it resolves locally')
     w.add_argument('input', type=P); w.add_argument('--vam-root')
     return p
@@ -230,7 +231,7 @@ def run(argv):
             from vam import pipeline
             opts = pipeline.Options(mode=args.mode, texture_size=args.texture_size, vam_root=args.vam_root, base_qsx=args.base, blender=args.blender,
                                     weights=args.weights, hair_bones=not args.no_hair_bones, fit_clothing=not args.no_clothing_fit,
-                                    expression_morphs=args.expression, previews=not args.no_preview,
+                                    expression_morphs=args.expression, previews=not args.no_preview, export=args.export,
                                     progress=lambda f, m: sys.__stderr__.write(f'[{f:4.0%}] {m}\n') if sys.__stderr__ else None)
             r = pipeline.convert(args.input, args.output, opts)
             brief = {k: r.get(k) for k in ('status', 'error', 'output', 'path', 'validation', 'warnings', 'apk_compatibility')}

@@ -99,3 +99,16 @@ C# compilation and Quest tests have not been performed. Native VaM appearance pr
 - `transfer.py` → `ModelTransfer.exe`: adb-based validate, push, list, delete and APK install.
 
 **Still not implemented:** native VaM appearance-preset reconstruction (blocked by the missing licensed base mesh, morph topology, rig and material references), mesh-level soft-body/cloth simulation, real-world occlusion and scene meshes. Gaze is head/eye-bone aiming, not eye tracking. IK reach and turning are limited to static models by design. Physics contact stays approximate, and there is no haptic feedback with bare hands. See `docs/VERIFICATION.md` (this session) and the CI `Verification-Report` for what was actually compiled and tested. No Quest hardware test has been performed.
+
+## v0.6: characters, props, lighting and room (source; see docs/FEATURES.md)
+
+- **Appearance:** outfit and hair swapping (GLBs bound to the character skeleton), accessory layers, skin tone and hair colour, aging (older only), height, a morph editor, and tattoo/wrinkle/vein overlays.
+- **Props and lights:** grip-snapping props (flashlights, stick, prop gun, rope, ball) that stay where released; per-pixel hand-held flashlights.
+- **Lighting:** a three-point rig with presets, optional shadows and a generated reflection.
+- **Room:** calibration from the Space Setup scan, the Guardian boundary, or a fingertip touch; wall and table colliders; boundary-safe placement.
+- **Other:** scene save/load, photo, grab-to-move, idle life (blink, breathing, saccades), fixed foveated rendering and dynamic resolution.
+- **Converter:** `--export outfit|hair` and mesh-kind name prefixes (`body:`, `cloth:`, `hair:`, `lashes:`). ModelTransfer can push outfits, hair and overlays.
+
+**Status:**
+- These features are type-checked against the Unity 6000.0.66f2 assemblies and covered by new EditMode/PlayMode tests (run in CI).
+- None of them have been tested on a headset.

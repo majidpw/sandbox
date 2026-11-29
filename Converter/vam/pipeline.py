@@ -74,6 +74,7 @@ class Options:
     expression_morphs: list = field(default_factory=list)   # VaM urls / file paths of .vmi (with sibling .vmb)
     preset: str = None                  # preset path inside a VAR
     previews: bool = True
+    export: str = 'full'                # full | outfit | hair  (outfit/hair GLBs keep the skeleton for binding)
     progress: object = None             # callable(fraction, message)
 
 
@@ -515,9 +516,18 @@ def _convert(path, out, opts, log, report):
     # ---- write
     log(0.75, 'Writing GLB')
     wmeshes = []
+    # Mesh names carry their kind so the APK can swap outfits/hair and tint skin: "body:", "cloth:", "hair:", "lashes:".
+    prefix = {'body': 'body', 'clothing': 'cloth', 'hair': 'hair', 'lashes': 'lashes'}
+    keep = {'full': None, 'outfit': {'clothing'}, 'hair': {'hair'}}[opts.export]
     for m in ch.meshes:
+        if keep is not None and m.kind not in keep:
+            continue
         normals = m.normals if m.normals is not None and len(m.normals) == len(m.vertices) else wt.vertex_normals(m.vertices, np.concatenate([tri for _, tri in m.submeshes]))
-        wmeshes.append(gltf_io.WMesh(m.name, m.vertices, normals, m.uv, [(mi, tri) for mi, tri in m.submeshes], m.joints, m.weights, m.morph_targets if m is body else []))
+        wmeshes.append(gltf_io.WMesh(f"{prefix.get(m.kind, 'body')}:{m.name}", m.vertices, normals, m.uv, [(mi, tri) for mi, tri in m.submeshes], m.joints, m.weights, m.morph_targets if m is body else []))
+    if not wmeshes:
+        raise ConversionError(f'Nothing to export for "{opts.export}": the character export contains no {"clothing" if opts.export == "outfit" else "hair"} meshes.')
+    report['export'] = {'full': 'full character', 'outfit': 'outfit only (bind to the same character in the APK: Appearance > Next outfit)',
+                        'hair': 'hair only (Appearance > Next hair)'}[opts.export]
     wbones = [gltf_io.WBone(b.name, b.parent, np.asarray(b.position, np.float64), np.asarray(b.rotation, np.float64)) for b in ch.bones]
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix('.tmp.glb')

@@ -29,7 +29,7 @@ public sealed class LightingRig : MonoBehaviour {
         key = MakeLight("Key light", LightRenderMode.ForcePixel);
         fill = MakeLight("Fill light", LightRenderMode.ForceVertex);
         rim = MakeLight("Rim light", LightRenderMode.ForceVertex);
-        QualitySettings.pixelLightCount = 1;        // key only: no ForwardAdd passes
+        QualitySettings.pixelLightCount = 1;        // key light; raised while hand-held flashlights are on
         QualitySettings.shadowDistance = 4f;        // character-scale shadows, cheap on Quest
         QualitySettings.shadowCascades = 1;
         QualitySettings.shadowResolution = ShadowResolution.Medium;
@@ -53,6 +53,8 @@ public sealed class LightingRig : MonoBehaviour {
         return l;
     }
 
+    public int PresetIndex => preset; public float Exposure => exposure; public bool Shadows => shadows; public bool Follow => follow;
+    public void SetState(int p, float e, bool sh, bool f) { preset = Mathf.Clamp(p, 0, Presets.Length - 1); exposure = Mathf.Clamp(e, .3f, 2f); shadows = sh; follow = f; Save(); Apply(); }
     public string NextPreset() { preset = (preset + 1) % Presets.Length; Save(); Apply(); return "Lighting: " + Status; }
     public string Brighter(float step) { exposure = Mathf.Clamp(exposure + step, .3f, 2f); Save(); Apply(); return "Lighting: " + Status; }
     public string ToggleShadows() { shadows = !shadows; Save(); Apply(); return "Lighting: " + Status + (shadows ? " (costs GPU time)" : ""); }
@@ -74,7 +76,12 @@ public sealed class LightingRig : MonoBehaviour {
         Orient();
     }
 
-    void LateUpdate() { if (follow) Orient(); }
+    void LateUpdate() {
+        if (follow) Orient();
+        // Key light + switched-on flashlights are per-pixel; cap at 3 for Quest frame time.
+        int on = 0; foreach (var h in HandLight.Active) if (h && h.On) on++;
+        QualitySettings.pixelLightCount = Mathf.Min(3, 1 + on);
+    }
 
     // Key from above and to one side of the viewer, fill from the opposite side, rim from behind the subject.
     void Orient() {

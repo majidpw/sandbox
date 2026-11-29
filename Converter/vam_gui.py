@@ -51,7 +51,7 @@ class VaMTab(ttk.Frame):
         self.src = tk.StringVar(); self.dst = tk.StringVar()
         self.vam = tk.StringVar(value=s.get('vam_root', '')); self.base = tk.StringVar(value=s.get('base_qsx', ''))
         self.mode = tk.StringVar(value=s.get('mode', 'quest')); self.tex = tk.StringVar(value=str(s.get('texture_size', 0)))
-        self.hair = tk.BooleanVar(value=True); self.fit = tk.BooleanVar(value=True)
+        self.hair = tk.BooleanVar(value=True); self.fit = tk.BooleanVar(value=True); self.export = tk.StringVar(value='full')
         self.expr = tk.StringVar(value=s.get('expressions', ''))
         self.q = queue.Queue(); self.busy = False; self.photo = None; self.last = None
         self.columnconfigure(1, weight=1)
@@ -77,6 +77,8 @@ class VaMTab(ttk.Frame):
         ttk.Label(opts, text='(0 = mode default)').pack(side='left', padx=(0, 16))
         ttk.Checkbutton(opts, text='Hair spring bones', variable=self.hair).pack(side='left')
         ttk.Checkbutton(opts, text='Fit clothing to body', variable=self.fit).pack(side='left', padx=6)
+        ttk.Label(opts, text='Export').pack(side='left', padx=(12, 2))
+        ttk.Combobox(opts, textvariable=self.export, values=['full', 'outfit', 'hair'], width=7, state='readonly').pack(side='left')
         bar = ttk.Frame(self); bar.grid(row=7, columnspan=3, sticky='w', pady=4)
         self.b_check = ttk.Button(bar, text='Check dependencies', command=self.check); self.b_check.pack(side='left', padx=(0, 8))
         self.b_convert = ttk.Button(bar, text='Convert', command=self.convert); self.b_convert.pack(side='left', padx=(0, 8))
@@ -157,7 +159,7 @@ class VaMTab(ttk.Frame):
         self.remember(); self.log.delete('1.0', 'end'); self.progress['value'] = 0
         opts = pipeline.Options(mode=self.mode.get(), texture_size=int(self.tex.get() or 0), vam_root=self.vam.get() or None,
                                 base_qsx=self.base.get() or None, hair_bones=self.hair.get(), fit_clothing=self.fit.get(),
-                                expression_morphs=[e for e in self.expr.get().split(';') if e.strip()],
+                                expression_morphs=[e for e in self.expr.get().split(';') if e.strip()], export=self.export.get(),
                                 progress=lambda f, m: self.q.put(('progress', (f, m))))
         src, dst = self.src.get(), self.dst.get()
         self.background(lambda: ('report', pipeline.convert(src, dst, opts)))
@@ -165,11 +167,11 @@ class VaMTab(ttk.Frame):
     def send(self):
         if not self.last:
             return
-        out = self.last
+        out = self.last; kind = self.export.get()
 
         def push():
             import transfer
-            return ('sent', transfer.Adb().push(out))
+            return ('sent', transfer.Adb().push(out, {'full': 'character', 'outfit': 'outfit', 'hair': 'hair'}[kind]))
         self.background(push)
 
     def poll(self):

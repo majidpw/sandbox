@@ -29,9 +29,9 @@ public static class QuestSetup {
         "MetaHandTrackingAim",         // com.unity.xr.hands   - Meta Hand Tracking Aim
         "OculusTouchControllerProfile" // com.unity.xr.openxr  - Oculus Touch Controller Profile
     };
-    static readonly string[] OptionalFeatures = { "MetaQuestTouchPlusControllerProfile", "HandInteractionProfile" };
+    static readonly string[] OptionalFeatures = { "MetaQuestTouchPlusControllerProfile", "HandInteractionProfile", "ARPlaneFeature" };  // planes: room calibration
     // Specular-glossiness is a deprecated glTF extension; converter and samples use metallic-roughness.
-    static readonly string[] GltfShaders = { "glTF/PbrMetallicRoughness", "glTF/Unlit" };
+    static readonly string[] GltfShaders = { "glTF/PbrMetallicRoughness", "glTF/Unlit", "Sprites/Default" };  // Sprites/Default: overlay compositing
     static readonly string[] DroppedShaders = { "glTF/PbrSpecularGlossiness" };
     public const string Defines = "GLTFAST_KEEP_MESH_DATA;GLTFAST_SAFE";
 

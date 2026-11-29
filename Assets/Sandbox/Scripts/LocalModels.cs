@@ -9,6 +9,12 @@ using UnityEngine;
 namespace QuestSandbox {
 public sealed class LocalModels : MonoBehaviour {
     public string Folder=>Path.Combine(Application.persistentDataPath,"Models");
+    public string OutfitFolder=>Path.Combine(Folder,"Outfits");
+    public string HairFolder=>Path.Combine(Folder,"Hair");
+    public string OverlayFolder=>Path.Combine(Folder,"Overlays");
+    public string CurrentPath {get;private set;}
+    readonly System.Collections.Generic.List<GltfImport> attachmentImporters=new System.Collections.Generic.List<GltfImport>();
+    public string[] ListIn(string folder){Directory.CreateDirectory(folder);return Directory.GetFiles(folder,"*.glb").OrderBy(f=>f,StringComparer.OrdinalIgnoreCase).ToArray();}
     public GameObject Current {get;private set;}
     GltfImport importer;
     public bool Busy {get;private set;}
@@ -22,14 +28,12 @@ public sealed class LocalModels : MonoBehaviour {
     }
     public int Triangles {get;private set;}
     public int SecondaryJoints {get;private set;}
-    public async Task<string> Load(string path,Vector3 position,Quaternion rotation,PhysicsMode mode){
+    public async Task<string> Load(string path,Vector3 position,Quaternion rotation,PhysicsMode mode,float scale=1f){
         if(Busy)return "Import in progress"; Busy=true; GltfImport next=null;GameObject candidate=null;
         try{
-            if(!string.Equals(Path.GetDirectoryName(Path.GetFullPath(path)),Path.GetFullPath(Folder),StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Model must be in the local library");
-            var info=new FileInfo(path);if(info.Length>100*1024*1024)throw new InvalidDataException("GLB exceeds prototype 100 MB limit");
-            var data=File.ReadAllBytes(path);Check(data);
+            var data=ReadValidated(path,Folder);
             next=new GltfImport(); if(!await next.LoadGltfBinary(data))throw new InvalidDataException("glTFast could not read the file");
-            candidate=new GameObject(Path.GetFileNameWithoutExtension(path));candidate.transform.SetPositionAndRotation(position,rotation);
+            candidate=new GameObject(Path.GetFileNameWithoutExtension(path));candidate.transform.SetPositionAndRotation(position,rotation);candidate.transform.localScale=Vector3.one*Mathf.Clamp(scale,SandboxSettings.MinScale,SandboxSettings.MaxScale);
             if(!await next.InstantiateMainSceneAsync(candidate.transform))throw new InvalidDataException("Scene instantiation failed");
             var rs=candidate.GetComponentsInChildren<Renderer>(); if(rs.Length==0)throw new InvalidDataException("No renderers in imported scene");
             Bounds b=rs[0].bounds;foreach(var r in rs)b.Encapsulate(r.bounds);
@@ -49,11 +53,33 @@ public sealed class LocalModels : MonoBehaviour {
                 var secondary=candidate.AddComponent<SecondaryMotion>();springs=secondary.Setup(map,fits);
                 if(springs==0)Destroy(secondary);else note+=$"\nHair/cloth secondary motion: {springs} joints.";
             }
-            Clear(); Current=candidate;importer=next;Triangles=tris;SecondaryJoints=springs;candidate=null;next=null;return Path.GetFileName(path)+$" ({tris} tris)\n"+note;
+            var custom=candidate.AddComponent<CharacterCustomizer>();custom.Setup();custom.ScanOverlays(OverlayFolder);
+            if(!candidate.GetComponent<RagdollController>()||candidate.GetComponent<RagdollController>().Driven)candidate.AddComponent<IdleLife>();
+            Clear(); Current=candidate;CurrentPath=path;importer=next;Triangles=tris;SecondaryJoints=springs;candidate=null;next=null;return Path.GetFileName(path)+$" ({tris} tris, height x{scale:F2})\n"+note;
         }catch(Exception e){if(candidate)Destroy(candidate);next?.Dispose();return "Import failed: "+e.Message;}finally{Busy=false;}
     }
     static int CountTriangles(Mesh m){long n=0;for(int i=0;i<m.subMeshCount;i++)if(m.GetTopology(i)==MeshTopology.Triangles)n+=m.GetIndexCount(i)/3;return (int)n;}
-    public void Clear(){if(Current){Current.SetActive(false);Destroy(Current);}Current=null;Triangles=0;SecondaryJoints=0;importer?.Dispose();importer=null;}
+    public void Clear(){if(Current){Current.SetActive(false);Destroy(Current);}Current=null;CurrentPath=null;Triangles=0;SecondaryJoints=0;importer?.Dispose();importer=null;foreach(var a in attachmentImporters)a?.Dispose();attachmentImporters.Clear();}
+    static byte[] ReadValidated(string path,string folder){
+        if(!string.Equals(Path.GetDirectoryName(Path.GetFullPath(path)),Path.GetFullPath(folder),StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Model must be in the local library");
+        var info=new FileInfo(path);if(info.Length>100*1024*1024)throw new InvalidDataException("GLB exceeds prototype 100 MB limit");
+        var data=File.ReadAllBytes(path);Check(data);return data;
+    }
+    // Outfit / hair GLB for the current character: instantiated at the character's root pose and
+    // scale, then bound to its skeleton by CharacterCustomizer.Attach.
+    public async Task<string> LoadAttachment(string path,string kind){
+        if(Busy)return "Import in progress";if(!Current)return "Load a character first.";
+        Busy=true;GltfImport next=null;GameObject garment=null;
+        try{
+            var data=ReadValidated(path,kind=="hair"?HairFolder:OutfitFolder);
+            next=new GltfImport();if(!await next.LoadGltfBinary(data))throw new InvalidDataException("glTFast could not read the file");
+            garment=new GameObject(Path.GetFileNameWithoutExtension(path));
+            garment.transform.SetPositionAndRotation(Current.transform.position,Current.transform.rotation);garment.transform.localScale=Current.transform.localScale;
+            if(!await next.InstantiateMainSceneAsync(garment.transform))throw new InvalidDataException("Scene instantiation failed");
+            var msg=Current.GetComponent<CharacterCustomizer>().Attach(garment,kind,Path.GetFileNameWithoutExtension(path));
+            attachmentImporters.Add(next);next=null;garment=null;return msg;
+        }catch(Exception e){if(garment)Destroy(garment);next?.Dispose();return "Import failed: "+e.Message;}finally{Busy=false;}
+    }
     void OnDestroy()=>Clear();
 }
 }
