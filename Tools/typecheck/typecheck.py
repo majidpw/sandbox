@@ -9,7 +9,7 @@ Requires the .NET 8 SDK.
 """
 import pathlib, subprocess, sys, tempfile
 root = pathlib.Path(__file__).resolve().parents[2]
-managed = pathlib.Path(sys.argv[1])
+managed = pathlib.Path(sys.argv[1]).resolve()
 dlls = sorted(p for p in managed.glob('*.dll') if not p.name.startswith('Unity.Cecil'))
 if not dlls: sys.exit(f'No Unity assemblies in {managed}')
 refs = '\n'.join(f'    <Reference Include="{p.stem}"><HintPath>{p}</HintPath><Private>false</Private></Reference>' for p in dlls)

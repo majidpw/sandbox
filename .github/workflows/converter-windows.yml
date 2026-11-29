@@ -44,17 +44,21 @@ jobs:
         working-directory: Converter
         run: |
           python -m pip install -r requirements-build.txt
-          $common = @('--noconfirm', '--clean', '--onefile', '--add-data', 'blender_export.py;.', '--distpath', '..\dist', '--workpath', '..\build\pyi', '--specpath', '..\build\pyi')
-          python -m PyInstaller @common --windowed --name ModelConverter modelconverter.py
-          python -m PyInstaller @common --console  --name ModelConverterCLI modelconverter.py
-          python -m PyInstaller @common --windowed --name ModelTransfer transfer.py
-          python -m PyInstaller @common --console  --name ModelTransferCLI transfer.py
+          # --add-data is resolved relative to --specpath, so pass an absolute source path.
+          $data = (Resolve-Path 'blender_export.py').Path + ';.'
+          $common = @('--noconfirm', '--clean', '--onefile', '--add-data', $data, '--distpath', '..\dist', '--workpath', '..\build\pyi', '--specpath', '..\build\pyi')
+          foreach ($spec in @(@('--windowed','ModelConverter','modelconverter.py'), @('--console','ModelConverterCLI','modelconverter.py'),
+                              @('--windowed','ModelTransfer','transfer.py'), @('--console','ModelTransferCLI','transfer.py'))) {
+            python -m PyInstaller @common $spec[0] --name $spec[1] $spec[2]
+            if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed for $($spec[1])" }
+          }
 
       - name: Smoke-test EXEs
         shell: pwsh
         run: |
           $log = 'exe-smoke.txt'
           .\dist\ModelConverterCLI.exe --version 2>&1 | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw 'converter --version failed' }
           .\dist\ModelConverterCLI.exe validate Samples\Robot.glb 2>&1 | Tee-Object -FilePath $log -Append
           if ($LASTEXITCODE -ne 0) { throw 'validate failed' }
           if ($env:BLENDER) {
@@ -62,6 +66,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'convert failed' }
           } else { 'Blender unavailable: EXE conversion smoke test skipped' | Tee-Object -FilePath $log -Append }
           .\dist\ModelTransferCLI.exe --help 2>&1 | Tee-Object -FilePath $log -Append
+          if ($LASTEXITCODE -ne 0) { throw 'transfer --help failed' }
           Get-FileHash -Algorithm SHA256 dist\*.exe | Format-Table -AutoSize | Out-String -Width 200 | Tee-Object -FilePath $log -Append
 
       - name: Stage artifacts
