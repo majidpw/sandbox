@@ -36,7 +36,7 @@ jobs:
 
       - name: Install converter dependencies
         shell: pwsh
-        run: python -m pip install -r Converter/requirements.txt -r Converter/requirements-build.txt
+        run: python -m pip install -r Converter/requirements-build.txt   # exact versions verified with PyInstaller
 
       - name: Python tests
         shell: pwsh

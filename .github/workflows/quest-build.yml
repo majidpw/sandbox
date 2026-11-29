@@ -168,7 +168,10 @@ jobs:
       # Pass 1: apply XR/player settings, scripting defines and input handling, then exit.
       # The build must start in a fresh editor so editor and player compile with the same
       # defines (otherwise: "script class layout is incompatible between the editor and the player").
+      # GameCI's output check always fails this pass (it produces no APK by design); pass 2 re-runs
+      # QuestSetup.Configure + Validate and throws on any real configuration problem.
       - name: Configure project (Unity pass 1)
+        continue-on-error: true
         uses: game-ci/unity-builder@v6
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
