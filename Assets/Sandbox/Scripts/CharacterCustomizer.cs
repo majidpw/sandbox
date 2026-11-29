@@ -48,6 +48,7 @@ public sealed class CharacterCustomizer : MonoBehaviour {
             foreach (var b in smr.bones) if (b && !bones.ContainsKey(b.name)) bones[b.name] = b;
         foreach (var r in GetComponentsInChildren<Renderer>(true))
             foreach (var m in Mats(r)) {
+                if (!m) continue;  // empty material slot
                 if (m.HasProperty(BaseColor) && !originalColor.ContainsKey(m)) originalColor[m] = m.GetColor(BaseColor);
                 if (m.HasProperty(BaseTex) && !originalTex.ContainsKey(m)) originalTex[m] = m.GetTexture(BaseTex);
             }
@@ -129,6 +130,7 @@ public sealed class CharacterCustomizer : MonoBehaviour {
         foreach (var r in GetComponentsInChildren<Renderer>(true)) {
             string kind = Kind(r);
             foreach (var m in Mats(r)) {
+                if (!m) continue;  // empty material slot
                 if (!originalColor.TryGetValue(m, out var c0)) continue;
                 Color tint = Color.white;
                 bool isSkin = kind == "body" && !NonSkinWords.Any(w => m.name.ToLowerInvariant().Contains(w));
@@ -200,6 +202,7 @@ public sealed class CharacterCustomizer : MonoBehaviour {
         foreach (var r in GetComponentsInChildren<Renderer>(true)) {
             if (Kind(r) != "body") continue;
             foreach (var m in Mats(r)) {
+                if (!m) continue;  // empty material slot
                 if (!originalTex.TryGetValue(m, out var baseTex) || !baseTex) continue;
                 string mat = m.name.Replace(" (Instance)", "").ToLowerInvariant();
                 bool skin = !NonSkinWords.Any(w => mat.Contains(w));
