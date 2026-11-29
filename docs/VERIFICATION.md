@@ -48,6 +48,21 @@ The package sources for the exact pinned versions were inspected (Unity registry
 | ↳ **Real Blender 4.0.2**: decimate 0.3 + max texture 512 on a mesh with a shape key → morph kept, mesh skipped | | PASS |
 | Verification report generator dry run | `python Tools/make_verification.py …` | PASS |
 
+## GitHub Actions results (run https://github.com/majidpw/sandbox/actions/runs/46293051001, no Unity secrets configured)
+
+| Job | Result | Evidence |
+|---|---|---|
+| C# type-check vs Unity 6000.0.66f2 assemblies (pulled from the GameCI image) | **PASS** | 0 errors, 0 warnings |
+| Python tests, Ubuntu + Blender (apt) | **PASS** | 15/15 |
+| Windows: Python tests with **Blender 5.3** (choco) | **PASS** | 15/15, real conversions included |
+| Windows: PyInstaller ModelConverter.exe, ModelConverterCLI.exe, ModelTransfer.exe, ModelTransferCLI.exe | **PASS** | artifacts `ModelConverter`, `ModelTransfer` (~22 MB each) |
+| Windows: frozen `ModelConverterCLI.exe` smoke test (validate + real Blender 5.3 conversion of Robot.glb: 1 skin, 144 triangles kept) | **PASS** | `evidence-windows/exe-smoke.txt` |
+| Unity EditMode/PlayMode tests | **BLOCKED** | Unity license secrets not configured yet |
+| APK build + inspection | **BLOCKED** | Unity license secrets not configured yet |
+| Installation-Guide and Verification-Report artifacts | **PASS** (generated) | report correctly marks the Unity jobs BLOCKED |
+
+Earlier runs on this branch caught and fixed two CI-only defects: the type-check used a relative DLL path, and PyInstaller `--add-data` resolved against the spec directory, plus a PowerShell staging error.
+
 ## Not executed here
 
 | Check | Status | Reason / where it runs |
@@ -55,6 +70,5 @@ The package sources for the exact pinned versions were inspected (Unity registry
 | Unity package restore, real compile, EditMode (12) and PlayMode (4) tests | NOT RUN | no Unity license here → CI job `unity-tests` |
 | APK build, ARM64/IL2CPP check, signature, permissions | NOT RUN | no Unity license here → CI job `apk` |
 | `RigPhysics.HingeFlexSign` (knee/elbow direction) | NOT RUN | verified by `KneeFlexesBackwardOnly` in CI; flip the constant if that test fails |
-| Windows EXE packaging and smoke test | NOT RUN here | CI job `windows` (windows-latest) |
 | Any Quest 3/3S on-device behaviour (passthrough, tracking, hands, physics feel, 72 FPS, thermals, offline restart) | NOT RUN | no headset attached; fill in the checklist in the CI report |
 | Native VaM appearance-preset conversion | BLOCKED / not implemented | needs licensed base mesh, exact morph topology, rig and material references |
