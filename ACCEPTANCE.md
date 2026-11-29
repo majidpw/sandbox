@@ -28,3 +28,13 @@ Do not classify successful compilation as a successful headset test.
 - [ ] T calibration and original pose reset work on supported arms; missing bones show a clear message.
 - [ ] Dynamic physics models reject transform editing and remain stable.
 - [ ] Existing clothed outfit GLB selection and ordinary prop interactions continue to work.
+
+## v0.5: automated gates (CI) and manual headset gates
+| Gate | Evidence | Where |
+|---|---|---|
+| C# type-check vs Unity 6000.0.66f2 assemblies | `typecheck.txt` | CI job `typecheck` (no license) |
+| Unity EditMode + PlayMode tests (12 + 4) | NUnit XML | CI job `unity-tests` (license secrets) |
+| APK build, ARM64-only, signature, no INTERNET permission | `apk-inspection.txt`, `unity-build-summary.txt` | CI job `apk` (license secrets) |
+| Python converter/transfer tests incl. real Blender export | `python-tests-*.txt` | CI jobs `python-tests`, `windows` |
+| Windows EXEs package and run | `exe-smoke.txt` | CI job `windows` |
+| All headset rows of the checklist in `VERIFICATION.md` | person with a Quest 3/3S | manual, record PASS/FAIL |

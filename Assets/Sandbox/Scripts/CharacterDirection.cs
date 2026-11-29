@@ -1,56 +1,169 @@
 using System;
-using System.Linq;
 using UnityEngine;
 namespace QuestSandbox {
-// General-purpose display and rig calibration controls. Only static models are
-// edited: never teleport a dynamic articulated rig or override its joint solver.
+// General-purpose orientation, pose, gaze and reach controls.
+//  - Static models: transforms are edited directly in LateUpdate.
+//  - Driven physics models (pose springs / active ragdoll): pose and gaze become joint-drive
+//    targets via RagdollController; the model is never teleported. Turning and IK reach stay static-only.
+//  - Passive ragdolls: only eye direction (visual bones) is changed.
 public sealed class CharacterDirection : MonoBehaviour {
     public enum GazeMode { Neutral, FollowViewer, Away }
-    Transform viewer, head, leftArm, rightArm, leftForearm, rightForearm;
-    Quaternion headRest, leftRest, rightRest; GazeMode gaze;
+    public enum ReachMode { None, NearestProp, ViewerHand }
+    Transform viewer; Func<Vector3?> viewerHand;
+    HumanoidMap map; RestPose rest; RagdollController ragdoll;
+    Quaternion headRest, neckRest, leftEyeRest, rightEyeRest;
+    Quaternion[] posedLocal; // static arm pose base (before IK)
+    GazeMode gaze; ReachMode reach; float reachWeight; Rigidbody reachProp;
     bool ready;
-    static string Key(string s)=>new string(s.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray()).Replace("mixamorig", "");
-    static Transform Find(Transform[] bones,params string[] aliases)=>bones.FirstOrDefault(t=>aliases.Contains(Key(t.name)));
-    public void Setup(Transform target){
-        viewer=target;
-        var bones=GetComponentsInChildren<SkinnedMeshRenderer>().SelectMany(r=>r.bones).Where(b=>b).Distinct().ToArray();
-        head=Find(bones,"head"); leftArm=Find(bones,"leftarm","lshldr","leftupperarm");rightArm=Find(bones,"rightarm","rshldr","rightupperarm");
-        leftForearm=Find(bones,"leftforearm","lforearm","leftlowerarm");rightForearm=Find(bones,"rightforearm","rforearm","rightlowerarm");
-        // Capture the initial pose after disabling animation so it remains stable.
-        foreach(var a in GetComponentsInChildren<Animator>())a.enabled=false;
-        foreach(var a in GetComponentsInChildren<Animation>())a.enabled=false;
-        if(head)headRest=head.localRotation;if(leftArm)leftRest=leftArm.localRotation;if(rightArm)rightRest=rightArm.localRotation;
+    public const float HeadLimit = 50f, EyeLimit = 25f, ReachDistance = 1.1f;
+
+    bool isStatic;
+    public bool IsStatic => isStatic;
+    public bool IsDriven => ragdoll && ragdoll.Driven;
+    public GazeMode Gaze => gaze;
+
+    public void Setup(Transform target, Func<Vector3?> hand = null){
+        viewer=target; viewerHand=hand;
+        ragdoll=GetComponent<RagdollController>();
+        isStatic=!ragdoll&&GetComponentsInChildren<Rigidbody>().Length==0;
+        map=ragdoll?ragdoll.Map:HumanoidMap.Build(gameObject);
+        if(!ragdoll){foreach(var a in GetComponentsInChildren<Animator>())a.enabled=false;foreach(var a in GetComponentsInChildren<Animation>())a.enabled=false;}
+        rest=ragdoll&&ragdoll.Rest!=null?ragdoll.Rest:RestPose.Capture(transform,map);
+        if(map[Body.Head])headRest=map[Body.Head].localRotation;
+        if(map.Neck)neckRest=map.Neck.localRotation;
+        if(map.LeftEye)leftEyeRest=map.LeftEye.localRotation;
+        if(map.RightEye)rightEyeRest=map.RightEye.localRotation;
+        posedLocal=new Quaternion[HumanoidMap.BodyCount];
+        for(int i=0;i<posedLocal.Length;i++)if(map.Bones[i])posedLocal[i]=map.Bones[i].localRotation;
         gaze=GazeMode.Neutral;ready=true;
     }
-    public string SetGaze(GazeMode mode){if(!head)return "Head bone not recognized in this rig.";gaze=mode;return "Head gaze: "+mode+" (rig-dependent).";}
+
+    public string SetGaze(GazeMode mode){
+        if(!map[Body.Head]&&!map.LeftEye)return "Head/eye bones not recognized in this rig.";
+        if(ragdoll&&!ragdoll.Driven&&!map.LeftEye)return "Passive ragdoll: gaze needs eye bones or a driven mode.";
+        gaze=mode;if(mode==GazeMode.Neutral&&ragdoll)ragdoll.SetHeadOverride(null);
+        return "Gaze: "+mode+(map.LeftEye?" (head + eyes)":" (head)")+", bounded to "+HeadLimit+"°.";
+    }
+
     public string Turn(float degrees){
+        if(!IsStatic)return "Turning is static-only. Select Physics OFF and reload.";
         if(!viewer)return "Viewer unavailable.";
         Vector3 d=viewer.position-transform.position;d.y=0;
         if(d.sqrMagnitude<.0001f)return "Move away slightly before turning.";
-        transform.rotation=Quaternion.LookRotation(d)*Quaternion.Euler(0,degrees,0);
-        return "Character orientation updated. Model forward axis may vary.";
+        var desired=Quaternion.Euler(0,degrees,0)*d.normalized;
+        var current=rest.WorldForward(transform);current.y=0;
+        if(current.sqrMagnitude<1e-6f)current=transform.forward;
+        transform.rotation=Quaternion.AngleAxis(Vector3.SignedAngle(current,desired,Vector3.up),Vector3.up)*transform.rotation;
+        return "Orientation updated (skeleton-derived facing).";
     }
-    public string Neutral(){if(leftArm)leftArm.localRotation=leftRest;if(rightArm)rightArm.localRotation=rightRest;gaze=GazeMode.Neutral;return "Original arm pose and neutral gaze restored.";}
-    public string Calibration(){
-        if(!leftArm||!rightArm||!leftForearm||!rightForearm)return "Calibration requires recognized upper arm and forearm bones.";
-        leftArm.localRotation=leftRest;rightArm.localRotation=rightRest;
-        Aim(leftArm,leftForearm,-transform.right);Aim(rightArm,rightForearm,transform.right);
-        return "Upper-arm T calibration applied; inspect rig alignment.";
+
+    public string ApplyPose(string pose){
+        if(!map[Body.LeftUpperArm]||!map[Body.RightUpperArm]||!map[Body.LeftForearm]||!map[Body.RightForearm])return "Pose requires recognized upper arm and forearm bones.";
+        var targets=PoseLibrary.Compute(rest,pose);
+        if(ragdoll){
+            if(!ragdoll.Driven)return "Passive ragdoll has no muscles. Use Pose springs or Active mode.";
+            ragdoll.SetPose(targets);return "Pose target: "+pose+" (joint drives).";
+        }
+        foreach(var b in new[]{Body.LeftUpperArm,Body.LeftForearm,Body.RightUpperArm,Body.RightForearm}){
+            int i=(int)b;if(targets[i].HasValue){posedLocal[i]=targets[i].Value;map.Bones[i].localRotation=targets[i].Value;}
+        }
+        return "Pose: "+pose+".";
     }
-    static void Aim(Transform arm,Transform next,Vector3 target){var current=next.position-arm.position;if(current.sqrMagnitude>.00001f)arm.rotation=Quaternion.FromToRotation(current,target)*arm.rotation;}
+
+    public string Neutral(){
+        reach=ReachMode.None;reachWeight=0;gaze=GazeMode.Neutral;
+        if(ragdoll){ragdoll.ResetPose();return "Rest pose targets and neutral gaze restored.";}
+        for(int i=0;i<posedLocal.Length;i++)if(map.Bones[i]){posedLocal[i]=rest.Local[i];map.Bones[i].localRotation=rest.Local[i];}
+        if(map[Body.Head])map[Body.Head].localRotation=headRest;if(map.Neck)map.Neck.localRotation=neckRest;
+        return "Original pose and neutral gaze restored.";
+    }
+
+    public string Calibration()=>ApplyPose("T-pose").Replace("Pose: T-pose","Upper-arm T calibration applied; inspect rig alignment");
+
+    public string SetReach(ReachMode mode){
+        if(mode!=ReachMode.None&&!IsStatic)return "IK reach is static-only. Select Physics OFF and reload.";
+        if(!map[Body.RightUpperArm]||!map[Body.RightForearm]||!map.RightHand)return "Reach requires right upper arm, forearm and hand bones.";
+        reach=mode;reachProp=null;
+        return mode==ReachMode.None?"Reach off.":mode==ReachMode.NearestProp?"Right hand reaches for the nearest test prop.":"Right hand reaches toward your right hand.";
+    }
+
     void LateUpdate(){
-        if(!ready||!head||!head.parent)return;
-        Quaternion restWorld=head.parent.rotation*headRest;
-        Quaternion target=restWorld;
-        if(viewer&&gaze!=GazeMode.Neutral){
-            Vector3 direction=viewer.position-head.position;if(gaze==GazeMode.Away)direction=-direction;
-            if(direction.sqrMagnitude>.0001f){
-                // Model-local forward is an assumption; bounded rotation avoids neck flips.
-                var delta=Quaternion.FromToRotation(transform.forward,direction.normalized);
-                target=Quaternion.RotateTowards(Quaternion.identity,delta,45f)*restWorld;
+        if(!ready)return;
+        UpdateReach();
+        UpdateGaze();
+    }
+
+    void UpdateReach(){
+        bool active=false;Vector3 target=default;
+        if(reach!=ReachMode.None&&IsStatic){
+            var shoulder=map[Body.RightUpperArm].position;
+            if(reach==ReachMode.ViewerHand){var h=viewerHand?.Invoke();if(h.HasValue){target=h.Value;active=true;}}
+            else{
+                if(!reachProp||Vector3.Distance(reachProp.position,shoulder)>ReachDistance*1.5f)reachProp=FindProp(shoulder);
+                if(reachProp){target=reachProp.position;active=true;}
+            }
+            if(active&&Vector3.Distance(target,shoulder)>ReachDistance)active=false;
+        }
+        reachWeight=Mathf.MoveTowards(reachWeight,active?1:0,Time.deltaTime*2f);
+        if(!IsStatic)return;
+        var up=map[Body.RightUpperArm];var lo=map[Body.RightForearm];
+        up.localRotation=posedLocal[(int)Body.RightUpperArm];lo.localRotation=posedLocal[(int)Body.RightForearm];
+        if(reachWeight<=0)return;
+        if(!active)target=map.RightHand.position;
+        var pole=up.position+transform.rotation*(-rest.Up*.4f-rest.Forward*.3f+rest.Right*.2f);
+        TwoBoneIK.Solve(up,lo,map.RightHand,target,pole,reachWeight);
+    }
+
+    Rigidbody FindProp(Vector3 shoulder){
+        Rigidbody best=null;float bestD=ReachDistance;
+        foreach(var c in Physics.OverlapSphere(shoulder,ReachDistance,~(1<<8),QueryTriggerInteraction.Ignore)){
+            var rb=c.attachedRigidbody;if(!rb||rb.isKinematic||rb.transform.IsChildOf(transform))continue;
+            float d=Vector3.Distance(rb.position,shoulder);if(d<bestD){bestD=d;best=rb;}
+        }
+        return best;
+    }
+
+    void UpdateGaze(){
+        var head=map[Body.Head];
+        Vector3? lookAt=null;
+        if(viewer&&gaze!=GazeMode.Neutral&&head){
+            var dirToViewer=viewer.position-head.position;
+            lookAt=gaze==GazeMode.FollowViewer?viewer.position:head.position-dirToViewer;
+        }
+        var faceForward=rest.WorldForward(transform);
+        if(head&&head.parent){
+            Quaternion restWorld=head.parent.rotation*headRest;
+            Quaternion target=restWorld;
+            if(lookAt.HasValue){
+                // Facing direction of the head at rest, expressed through the rest head rotation.
+                var currentFacing=restWorld*HeadLocalForward();
+                var desired=(lookAt.Value-head.position).normalized;
+                var delta=Quaternion.FromToRotation(currentFacing,desired);
+                target=Quaternion.RotateTowards(Quaternion.identity,delta,HeadLimit)*restWorld;
+            }
+            if(IsStatic){
+                head.rotation=Quaternion.Slerp(head.rotation,target,1f-Mathf.Exp(-8f*Time.deltaTime));
+            }else if(IsDriven){
+                ragdoll.SetHeadOverride(lookAt.HasValue?Quaternion.Inverse(head.parent.rotation)*target:(Quaternion?)null);
             }
         }
-        head.rotation=Quaternion.Slerp(head.rotation,target,1f-Mathf.Exp(-8f*Time.deltaTime));
+        // Eyes are visual-only bones: safe to aim in every mode.
+        AimEye(map.LeftEye,leftEyeRest,lookAt,faceForward);
+        AimEye(map.RightEye,rightEyeRest,lookAt,faceForward);
+    }
+
+    Vector3 HeadLocalForward()=>Quaternion.Inverse(rest.RootRotation[(int)Body.Head])*rest.Forward;
+
+    void AimEye(Transform eye,Quaternion restLocal,Vector3? lookAt,Vector3 faceForward){
+        if(!eye||!eye.parent)return;
+        var restWorld=eye.parent.rotation*restLocal;
+        var target=restWorld;
+        if(lookAt.HasValue){
+            var headFacing=map[Body.Head]?map[Body.Head].rotation*HeadLocalForward():faceForward;
+            var delta=Quaternion.FromToRotation(headFacing,(lookAt.Value-eye.position).normalized);
+            target=Quaternion.RotateTowards(Quaternion.identity,delta,EyeLimit)*restWorld;
+        }
+        eye.rotation=Quaternion.Slerp(eye.rotation,target,1f-Mathf.Exp(-14f*Time.deltaTime));
     }
 }
 }

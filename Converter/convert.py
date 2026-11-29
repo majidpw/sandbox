@@ -1,67 +1,229 @@
-"""Local asset inspection and conversion. Does not reconstruct VaM presets."""
-import argparse, json, pathlib, zipfile, subprocess, shutil, os, tempfile
-from glbcheck import check, LIMIT
-P=pathlib.Path
+"""Local asset inspection and conversion for authorized 3D character assets.
+
+Converts already-exported FBX/OBJ/glTF/GLB into a self-contained Quest GLB via headless
+Blender, validates GLBs, inspects VAR packages (metadata, dependencies, contents), resolves
+VAR dependencies against a local package folder and extracts complete embedded GLBs.
+It does NOT reconstruct VaM appearance presets (.vap/.json + morph deltas): that requires
+the licensed base mesh, exact morph topology, rig and material references.
+"""
+import argparse, contextlib, io, json, os, pathlib, re, shutil, subprocess, sys, tempfile, zipfile
+
+HERE = pathlib.Path(getattr(sys, '_MEIPASS', pathlib.Path(__file__).resolve().parent))
+sys.path.insert(0, str(HERE))
+from glbcheck import check, LIMIT  # noqa: E402
+
+P = pathlib.Path
+VERSION = '0.5.0'
+MESH_INPUTS = ('.obj', '.fbx', '.gltf', '.glb')
+VAR_NAME = re.compile(r'^(?P<creator>[^.\\/]+)\.(?P<package>[^.\\/]+)\.(?P<version>\d+|latest|min\d+)$', re.I)
+
+
+def resource(name):
+    """Path of a bundled helper file (works from source and from a PyInstaller EXE)."""
+    return HERE / name
+
 
 def inspect_var(path):
     with zipfile.ZipFile(path) as z:
-        entries=z.infolist()
-        if len(entries)>50000: raise ValueError('Archive has too many entries')
-        meta={}
+        entries = z.infolist()
+        if len(entries) > 50000:
+            raise ValueError('Archive has too many entries')
+        meta = {}
         if 'meta.json' in z.namelist():
-            i=z.getinfo('meta.json')
+            i = z.getinfo('meta.json')
             if i.file_size <= 2_000_000:
-                meta=json.loads(z.read(i))
-        groups={k:[] for k in ('presets','textures','morphs','meshes','bundles')}
-        mapping={'.vap':'presets','.json':'presets','.jpg':'textures','.jpeg':'textures','.png':'textures','.dds':'textures','.vmi':'morphs','.vmb':'morphs','.obj':'meshes','.fbx':'meshes','.glb':'meshes','.gltf':'meshes','.assetbundle':'bundles'}
+                meta = json.loads(z.read(i).decode('utf-8-sig'))
+        groups = {k: [] for k in ('presets', 'textures', 'morphs', 'meshes', 'bundles', 'scripts')}
+        mapping = {'.vap': 'presets', '.json': 'presets', '.jpg': 'textures', '.jpeg': 'textures', '.png': 'textures', '.dds': 'textures',
+                   '.vmi': 'morphs', '.vmb': 'morphs', '.obj': 'meshes', '.fbx': 'meshes', '.glb': 'meshes', '.gltf': 'meshes',
+                   '.assetbundle': 'bundles', '.cs': 'scripts', '.cslist': 'scripts', '.dll': 'scripts'}
         for entry in entries:
             if not entry.is_dir():
-                kind=mapping.get(P(entry.filename).suffix.lower())
-                if kind: groups[kind].append(entry.filename)
-        return {'package':str(path),'metadata':meta,'assets':groups,'note':'Inspection only. Presets and morph deltas are not complete rigged characters.'}
+                kind = mapping.get(P(entry.filename).suffix.lower())
+                if kind:
+                    groups[kind].append(entry.filename)
+        deps = sorted(flatten_dependencies(meta.get('dependencies', {}) if isinstance(meta, dict) else {}))
+        notes = ['Inspection only. Presets and morph deltas are not complete rigged characters.']
+        if groups['scripts']:
+            notes.append('Package contains plugin scripts/DLLs; they are listed only and never executed.')
+        if groups['bundles']:
+            notes.append('Unity asset bundles are not loaded by the Quest sandbox.')
+        return {'package': str(path), 'metadata': meta, 'dependencies': deps, 'assets': groups, 'note': ' '.join(notes)}
+
+
+def flatten_dependencies(deps):
+    """VAR meta.json nests dependencies: {"Creator.Pkg.3": {"dependencies": {...}}}."""
+    out = set()
+    if isinstance(deps, dict):
+        for name, value in deps.items():
+            out.add(str(name))
+            if isinstance(value, dict):
+                out |= flatten_dependencies(value.get('dependencies', {}))
+    return out
+
+
+def resolve_dependencies(var, packages_dir):
+    """Match declared dependencies to .var files present in a local folder (no downloads)."""
+    available = {}
+    for f in P(packages_dir).rglob('*.var'):
+        m = VAR_NAME.match(f.stem)
+        if m and m.group('version').isdigit():
+            key = (m.group('creator').lower(), m.group('package').lower())
+            available.setdefault(key, []).append((int(m.group('version')), f))
+    found, missing = {}, []
+    for dep in inspect_var(var)['dependencies']:
+        m = VAR_NAME.match(dep)
+        if not m:
+            missing.append(dep)
+            continue
+        versions = sorted(available.get((m.group('creator').lower(), m.group('package').lower()), []))
+        v = m.group('version').lower()
+        pick = None
+        if versions:
+            if v == 'latest':
+                pick = versions[-1]
+            elif v.startswith('min'):
+                pick = next((x for x in reversed(versions) if x[0] >= int(v[3:])), None)
+            else:
+                pick = next((x for x in versions if x[0] == int(v)), None)
+        if pick:
+            found[dep] = str(pick[1])
+        else:
+            missing.append(dep)
+    return {'package': str(var), 'search_folder': str(packages_dir), 'resolved': found, 'missing': sorted(missing),
+            'note': 'Dependency resolution is metadata-level. It does not merge morphs or rebuild appearances.'}
+
 
 def extract_glb(source, member, output):
     """Copy a selected, already self-contained GLB; never extract archive paths."""
-    output=P(output)
-    if output.suffix.lower()!='.glb': raise ValueError('Output must be GLB')
-    if output.resolve()==P(source).resolve(): raise ValueError('Input and output must differ')
-    output.parent.mkdir(parents=True,exist_ok=True)
+    output = P(output)
+    if output.suffix.lower() != '.glb':
+        raise ValueError('Output must be GLB')
+    if output.resolve() == P(source).resolve():
+        raise ValueError('Input and output must differ')
+    output.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(source) as z:
-        matches=[i for i in z.infolist() if i.filename==member]
-        if len(matches)!=1: raise ValueError('Member must uniquely identify one archive entry')
-        info=matches[0]
-        if not member.lower().endswith('.glb') or info.is_dir() or info.file_size>LIMIT: raise ValueError('Choose an embedded GLB under 100 MiB')
+        matches = [i for i in z.infolist() if i.filename == member]
+        if len(matches) != 1:
+            raise ValueError('Member must uniquely identify one archive entry')
+        info = matches[0]
+        if not member.lower().endswith('.glb') or info.is_dir() or info.file_size > LIMIT:
+            raise ValueError('Choose an embedded GLB under 100 MiB')
         with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
-            candidate=P(tmp)/'candidate.glb'
-            with z.open(info) as src,candidate.open('wb') as dst:
-                data=src.read(LIMIT+1)
-                if len(data)>LIMIT: raise ValueError('Archive member too large')
+            candidate = P(tmp) / 'candidate.glb'
+            with z.open(info) as src, candidate.open('wb') as dst:
+                data = src.read(LIMIT + 1)
+                if len(data) > LIMIT:
+                    raise ValueError('Archive member too large')
                 dst.write(data)
-            report=check(candidate)
-            os.replace(candidate,output)
+            report = check(candidate)
+            os.replace(candidate, output)
     return report
 
-def main():
-    p=argparse.ArgumentParser(description=__doc__); s=p.add_subparsers(dest='cmd',required=True)
-    a=s.add_parser('inspect'); a.add_argument('var',type=P)
-    b=s.add_parser('convert'); b.add_argument('source',type=P); b.add_argument('output',type=P); b.add_argument('--blender',default=os.environ.get('BLENDER','blender'))
-    c=s.add_parser('validate');c.add_argument('glb',type=P)
-    d=s.add_parser('extract-glb');d.add_argument('var',type=P);d.add_argument('member');d.add_argument('output',type=P)
-    args=p.parse_args()
-    if args.cmd=='validate': print(json.dumps(check(args.glb),indent=2));return
-    if args.cmd=='extract-glb': print(json.dumps(extract_glb(args.var,args.member,args.output),indent=2));return
-    if args.cmd=='inspect': print(json.dumps(inspect_var(args.var),indent=2)); return
-    if args.source.suffix.lower() not in ('.obj','.fbx','.gltf','.glb'): p.error('Export a licensed mesh first: FBX, OBJ, GLTF or GLB. VAR is not a complete mesh.')
-    if not args.source.is_file(): p.error('Input file missing')
-    if args.output.suffix.lower()!='.glb': p.error('Output must end in .glb')
-    if args.source.resolve()==args.output.resolve(): p.error('Use a separate output file')
-    exe=shutil.which(args.blender) or (args.blender if P(args.blender).is_file() else None)
-    if not exe: p.error('Blender not found. Use --blender with the full executable path.')
-    args.output.parent.mkdir(parents=True,exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=args.output.parent) as tmp:
-        candidate=P(tmp)/'converted.glb'
-        subprocess.run([str(exe),'--background','--factory-startup','--disable-autoexec','--python-exit-code','1','--python',str(P(__file__).with_name('blender_export.py')),'--',str(args.source.resolve()),str(candidate.resolve())],check=True)
-        print(json.dumps(check(candidate),indent=2))
-        os.replace(candidate,args.output)
-    print('GLB created:',args.output)
-if __name__=='__main__': main()
+
+def find_blender(hint=None):
+    """Explicit path, BLENDER env, PATH, then standard Windows/macOS/Linux install folders."""
+    for c in [hint, os.environ.get('BLENDER')]:
+        if c and P(c).is_file():
+            return str(P(c))
+        if c and shutil.which(c):
+            return shutil.which(c)
+    if shutil.which('blender'):
+        return shutil.which('blender')
+    roots = [P(os.environ.get('ProgramFiles', r'C:\Program Files')) / 'Blender Foundation', P('/Applications'), P('/opt'), P('/usr/local')]
+    candidates = []
+    for r in roots:
+        if r.is_dir():
+            candidates += list(r.glob('Blender*/blender.exe')) + list(r.glob('Blender*.app/Contents/MacOS/Blender')) + list(r.glob('blender*/blender'))
+    candidates.sort(key=lambda p: [int(x) if x.isdigit() else x for x in re.split(r'(\d+)', str(p))], reverse=True)
+    return str(candidates[0]) if candidates else None
+
+
+def convert_model(source, output, blender=None, max_texture=0, decimate=1.0, animations=True, timeout=1800):
+    source, output = P(source), P(output)
+    if source.suffix.lower() not in MESH_INPUTS:
+        raise ValueError('Export a licensed mesh first: FBX, OBJ, GLTF or GLB. A VAR preset is not a complete mesh.')
+    if not source.is_file():
+        raise ValueError('Input file missing')
+    if output.suffix.lower() != '.glb':
+        raise ValueError('Output must end in .glb')
+    if source.resolve() == output.resolve():
+        raise ValueError('Use a separate output file')
+    if not (0 < float(decimate) <= 1):
+        raise ValueError('Decimate ratio must be in (0, 1]')
+    exe = find_blender(blender)
+    if not exe:
+        raise ValueError('Blender not found. Install Blender 4.x or pass --blender with the full executable path.')
+    output.parent.mkdir(parents=True, exist_ok=True)
+    options = json.dumps({'max_texture': int(max_texture), 'decimate': float(decimate), 'animations': bool(animations)})
+    with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+        candidate = P(tmp) / 'converted.glb'
+        cmd = [exe, '--background', '--factory-startup', '--disable-autoexec', '--python-exit-code', '1',
+               '--python', str(resource('blender_export.py')), '--', str(source.resolve()), str(candidate.resolve()), options]
+        r = subprocess.run(cmd, capture_output=True, text=True, errors='replace', timeout=timeout)
+        export = {}
+        for line in r.stdout.splitlines():
+            if line.startswith('QUEST_EXPORT_REPORT '):
+                export = json.loads(line[len('QUEST_EXPORT_REPORT '):])
+        if r.returncode != 0 or not candidate.is_file():
+            tail = '\n'.join((r.stdout + '\n' + r.stderr).strip().splitlines()[-25:])
+            raise RuntimeError(f'Blender export failed (exit {r.returncode}).\n{tail}')
+        report = check(candidate)
+        os.replace(candidate, output)
+    report['blender'] = exe
+    report['optimization'] = export
+    report['output'] = str(output)
+    return report
+
+
+def build_parser():
+    p = argparse.ArgumentParser(prog='ModelConverter', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--version', action='version', version=VERSION)
+    s = p.add_subparsers(dest='cmd', required=True)
+    a = s.add_parser('inspect', help='List VAR metadata, dependencies and contents'); a.add_argument('var', type=P)
+    b = s.add_parser('convert', help='Exported FBX/OBJ/glTF/GLB -> Quest GLB (needs Blender)')
+    b.add_argument('source', type=P); b.add_argument('output', type=P)
+    b.add_argument('--blender', default=None, help='Blender executable (auto-detected if omitted)')
+    b.add_argument('--max-texture', type=int, default=0, choices=[0, 512, 1024, 2048, 4096], help='Downscale larger textures (0 = keep)')
+    b.add_argument('--decimate', type=float, default=1.0, help='Ratio for meshes WITHOUT shape keys (1 = off)')
+    b.add_argument('--no-animations', action='store_true')
+    c = s.add_parser('validate', help='Validate a self-contained GLB'); c.add_argument('glb', type=P)
+    d = s.add_parser('extract-glb', help='Extract a complete GLB stored inside a VAR')
+    d.add_argument('var', type=P); d.add_argument('member'); d.add_argument('output', type=P)
+    e = s.add_parser('resolve', help='Resolve VAR dependencies against a local folder')
+    e.add_argument('var', type=P); e.add_argument('packages_dir', type=P)
+    return p
+
+
+def run(argv):
+    """Execute a command; returns (exit_code, printed_json_or_message). Never raises."""
+    p = build_parser()
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            args = p.parse_args(argv)
+        if args.cmd == 'validate':
+            result = check(args.glb)
+        elif args.cmd == 'extract-glb':
+            result = extract_glb(args.var, args.member, args.output)
+        elif args.cmd == 'inspect':
+            result = inspect_var(args.var)
+        elif args.cmd == 'resolve':
+            result = resolve_dependencies(args.var, args.packages_dir)
+        else:
+            result = convert_model(args.source, args.output, args.blender, args.max_texture, args.decimate, not args.no_animations)
+        return 0, json.dumps(result, indent=2)
+    except SystemExit as e:
+        return (e.code if isinstance(e.code, int) else 2), out.getvalue().strip()
+    except (ValueError, RuntimeError, OSError, zipfile.BadZipFile, json.JSONDecodeError, subprocess.TimeoutExpired) as e:
+        return 1, f'Error: {e}'
+
+
+def main(argv=None):
+    code, text = run(sys.argv[1:] if argv is None else argv)
+    print(text)
+    return code
+
+
+if __name__ == '__main__':
+    sys.exit(main())

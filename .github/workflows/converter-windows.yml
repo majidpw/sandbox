@@ -1,0 +1,90 @@
+# Windows pipeline for the desktop tools: runs the Python test suite (with real Blender
+# conversions when Blender installs), then packages ModelConverter.exe and ModelTransfer.exe.
+name: Converter (Windows)
+
+on:
+  workflow_call:      # called by quest-build.yml on every push
+  workflow_dispatch:  # or run on its own from the Actions tab
+
+permissions:
+  contents: read
+
+jobs:
+  windows-tools:
+    name: Windows converter + transfer EXEs
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Install Blender (for real conversion tests)
+        id: blender
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          choco install blender --no-progress -y
+          $exe = Get-ChildItem "$env:ProgramFiles\Blender Foundation" -Recurse -Filter blender.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (!$exe) { throw 'blender.exe not found after install' }
+          "BLENDER=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          & $exe.FullName --version | Select-Object -First 1 | Tee-Object -FilePath blender-version.txt
+
+      - name: Python tests
+        shell: pwsh
+        run: |
+          python --version | Tee-Object -FilePath python-tests.txt
+          python -m unittest discover -s Tests -v 2>&1 | Tee-Object -FilePath python-tests.txt -Append
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Build EXEs (PyInstaller)
+        shell: pwsh
+        working-directory: Converter
+        run: |
+          python -m pip install -r requirements-build.txt
+          $common = @('--noconfirm', '--clean', '--onefile', '--add-data', 'blender_export.py;.', '--distpath', '..\dist', '--workpath', '..\build\pyi', '--specpath', '..\build\pyi')
+          python -m PyInstaller @common --windowed --name ModelConverter modelconverter.py
+          python -m PyInstaller @common --console  --name ModelConverterCLI modelconverter.py
+          python -m PyInstaller @common --windowed --name ModelTransfer transfer.py
+          python -m PyInstaller @common --console  --name ModelTransferCLI transfer.py
+
+      - name: Smoke-test EXEs
+        shell: pwsh
+        run: |
+          $log = 'exe-smoke.txt'
+          .\dist\ModelConverterCLI.exe --version 2>&1 | Tee-Object -FilePath $log
+          .\dist\ModelConverterCLI.exe validate Samples\Robot.glb 2>&1 | Tee-Object -FilePath $log -Append
+          if ($LASTEXITCODE -ne 0) { throw 'validate failed' }
+          if ($env:BLENDER) {
+            .\dist\ModelConverterCLI.exe convert Samples\Robot.glb dist\Robot.quest.glb --max-texture 1024 2>&1 | Tee-Object -FilePath $log -Append
+            if ($LASTEXITCODE -ne 0) { throw 'convert failed' }
+          } else { 'Blender unavailable: EXE conversion smoke test skipped' | Tee-Object -FilePath $log -Append }
+          .\dist\ModelTransferCLI.exe --help 2>&1 | Tee-Object -FilePath $log -Append
+          Get-FileHash -Algorithm SHA256 dist\*.exe | Format-Table -AutoSize | Out-String -Width 200 | Tee-Object -FilePath $log -Append
+
+      - name: Stage artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out\ModelConverter, out\ModelTransfer, out\evidence | Out-Null
+          Copy-Item dist\ModelConverter.exe, dist\ModelConverterCLI.exe out\ModelConverter\
+          Copy-Item Samples\Robot.glb out\ModelConverter\
+          Copy-Item dist\ModelTransfer.exe, dist\ModelTransferCLI.exe out\ModelTransfer\
+          Copy-Item Tools\push-model.ps1 out\ModelTransfer\
+          Copy-Item docs\INSTALL.md out\ModelConverter\, out\ModelTransfer\
+          Copy-Item python-tests.txt, exe-smoke.txt out\evidence\
+          if (Test-Path blender-version.txt) { Copy-Item blender-version.txt out\evidence\ }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ModelConverter
+          path: out/ModelConverter
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ModelTransfer
+          path: out/ModelTransfer
+      - uses: actions/upload-artifact@v7
+        with:
+          name: evidence-windows
+          path: out/evidence

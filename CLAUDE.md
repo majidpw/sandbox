@@ -13,3 +13,6 @@ Read `PROMPT_FOR_CLAUDE.txt` and `ACCEPTANCE.md` in addition to README. v0.3 add
 
 ## v0.4 addition
 Review CharacterDirection.cs and the second menu page in SandboxApp.cs. Test the general-purpose direction controls on the original robot and authorized clothed rigs in static mode. Validate orientation axes, bounded head tracking, pose reset, T calibration, and menu navigation. Do not drive or teleport dynamic rigidbodies with static controls. Keep model selection for clothed outfit variants and ordinary test props. Do not implement explicit sexual interaction features. Record observed limitations and do not claim untested functionality.
+
+## v0.5 status
+Source completed for the features listed in README v0.5. CI (`.github/workflows/quest-build.yml`) is the build path: GameCI needs the `UNITY_LICENSE`/`UNITY_SERIAL`, `UNITY_EMAIL`, `UNITY_PASSWORD` secrets (docs/INSTALL.md). Keep `RigPhysics.HingeFlexSign` consistent with the `KneeFlexesBackwardOnly` test. Keep `Tools/typecheck/PackageStubs.cs` signatures in sync when package versions change. Never mark headset rows PASS without a device test. Still out of scope: native VaM preset reconstruction, sexual interaction features.

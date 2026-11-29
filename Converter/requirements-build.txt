@@ -1,0 +1,2 @@
+# Build-time only (Windows EXE packaging). The converter itself uses the Python standard library.
+pyinstaller==6.11.1

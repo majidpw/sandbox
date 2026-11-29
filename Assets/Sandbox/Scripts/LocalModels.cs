@@ -20,7 +20,9 @@ public sealed class LocalModels : MonoBehaviour {
         var json=JObject.Parse(Encoding.UTF8.GetString(bytes,20,(int)len).TrimEnd('\0',' '));
         foreach(var p in json.Descendants().OfType<JProperty>())if(p.Name=="uri" && !(p.Value.Type==JTokenType.String && p.Value.ToString().StartsWith("data:",StringComparison.Ordinal)))throw new InvalidDataException("External URI blocked; export a self-contained GLB.");
     }
-    public async Task<string> Load(string path,Vector3 position,Quaternion rotation,bool ragdoll,bool active=false){
+    public int Triangles {get;private set;}
+    public int SecondaryJoints {get;private set;}
+    public async Task<string> Load(string path,Vector3 position,Quaternion rotation,PhysicsMode mode){
         if(Busy)return "Import in progress"; Busy=true; GltfImport next=null;GameObject candidate=null;
         try{
             if(!string.Equals(Path.GetDirectoryName(Path.GetFullPath(path)),Path.GetFullPath(Folder),StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Model must be in the local library");
@@ -33,12 +35,25 @@ public sealed class LocalModels : MonoBehaviour {
             Bounds b=rs[0].bounds;foreach(var r in rs)b.Encapsulate(r.bounds);
             if(b.size.y<.001f||b.size.y>10)throw new InvalidDataException("Unexpected model scale; export in metres");
             candidate.transform.position+=new Vector3(0,position.y-b.min.y,0);
-            string note="Static display; enable ragdoll then reload for supported rigs.";
-            if(ragdoll)RigPhysics.TryAttach(candidate,out note,active);
-            Clear(); Current=candidate;importer=next;candidate=null;next=null;return Path.GetFileName(path)+"\n"+note;
+            int tris=0;foreach(var mf in candidate.GetComponentsInChildren<MeshFilter>())if(mf.sharedMesh)tris+=CountTriangles(mf.sharedMesh);
+            foreach(var sm in candidate.GetComponentsInChildren<SkinnedMeshRenderer>())if(sm.sharedMesh)tris+=CountTriangles(sm.sharedMesh);
+            string note="Static display. Choose a physics mode and reload for supported rigs.";
+            bool overBudget=tris>SandboxSettings.MaxImportTriangles;
+            if(overBudget)note=$"{tris} triangles exceeds the {SandboxSettings.MaxImportTriangles} mobile budget: static display only.";
+            else if(mode!=PhysicsMode.Static)RigPhysics.TryAttach(candidate,out note,mode);
+            int springs=0;
+            if(!overBudget){
+                var ragdoll=candidate.GetComponent<RagdollController>();
+                var map=ragdoll?ragdoll.Map:HumanoidMap.Build(candidate);
+                var fits=ragdoll?ragdoll.Capsules:(map.Complete?ColliderFitter.Fit(candidate,map,out _):null);
+                var secondary=candidate.AddComponent<SecondaryMotion>();springs=secondary.Setup(map,fits);
+                if(springs==0)Destroy(secondary);else note+=$"\nHair/cloth secondary motion: {springs} joints.";
+            }
+            Clear(); Current=candidate;importer=next;Triangles=tris;SecondaryJoints=springs;candidate=null;next=null;return Path.GetFileName(path)+$" ({tris} tris)\n"+note;
         }catch(Exception e){if(candidate)Destroy(candidate);next?.Dispose();return "Import failed: "+e.Message;}finally{Busy=false;}
     }
-    public void Clear(){if(Current){Current.SetActive(false);Destroy(Current);}Current=null;importer?.Dispose();importer=null;}
+    static int CountTriangles(Mesh m){long n=0;for(int i=0;i<m.subMeshCount;i++)if(m.GetTopology(i)==MeshTopology.Triangles)n+=m.GetIndexCount(i)/3;return (int)n;}
+    public void Clear(){if(Current){Current.SetActive(false);Destroy(Current);}Current=null;Triangles=0;SecondaryJoints=0;importer?.Dispose();importer=null;}
     void OnDestroy()=>Clear();
 }
 }

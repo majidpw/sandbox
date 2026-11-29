@@ -3,6 +3,13 @@ import json, struct, pathlib
 LIMIT=100*1024*1024
 
 def check(path):
+    """Validate and summarize; malformed structures raise ValueError (never KeyError/IndexError)."""
+    try:
+        return _check(path)
+    except (KeyError, IndexError, TypeError, struct.error, UnicodeDecodeError, json.JSONDecodeError) as e:
+        raise ValueError(f'Malformed GLB: {type(e).__name__}: {e}') from e
+
+def _check(path):
     p=pathlib.Path(path)
     if not p.is_file() or p.stat().st_size>LIMIT: raise ValueError('Missing GLB or exceeds 100 MiB')
     data=p.read_bytes()
