@@ -77,7 +77,8 @@ jobs:
           Copy-Item Samples\Robot.glb out\ModelConverter\
           Copy-Item dist\ModelTransfer.exe, dist\ModelTransferCLI.exe out\ModelTransfer\
           Copy-Item Tools\push-model.ps1 out\ModelTransfer\
-          Copy-Item docs\INSTALL.md out\ModelConverter\, out\ModelTransfer\
+          Copy-Item docs\INSTALL.md out\ModelConverter\
+          Copy-Item docs\INSTALL.md out\ModelTransfer\
           Copy-Item python-tests.txt, exe-smoke.txt out\evidence\
           if (Test-Path blender-version.txt) { Copy-Item blender-version.txt out\evidence\ }
 
