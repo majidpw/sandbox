@@ -10,7 +10,7 @@ namespace QuestSandbox {
 public sealed class SandboxApp:MonoBehaviour {
     enum Page{Main,Character,Physics}
     Camera cam;Transform trackingSpace; ARCameraManager arCamera; LocalModels models; TextMesh status;GameObject panel;GameObject demo;
-    readonly HandContacts[] hands=new HandContacts[2];
+    readonly HandContacts[] hands=new HandContacts[2]; LightingRig lighting;
     bool passthrough=true;PhysicsMode mode=PhysicsMode.PoseSprings;int index;string message="Starting XR...";string[] files=System.Array.Empty<string>();
     float originCheck; float avgFrame=1f/72; float worstFrame; float worstReset; int morphIndex; float morphWeight; bool lastMenu; Page page; int poseIndex;
     readonly List<XRInputSubsystem> inputs=new();
@@ -29,8 +29,7 @@ public sealed class SandboxApp:MonoBehaviour {
         var origin=root.AddComponent<XROrigin>();origin.Camera=cam;origin.CameraFloorOffsetObject=offset;origin.RequestedTrackingOriginMode=XROrigin.TrackingOriginMode.Floor;
         arCamera=eye.AddComponent<ARCameraManager>();new GameObject("AR Session").AddComponent<ARSession>();
         for(int i=0;i<2;i++){var hand=new GameObject(i==0?"Left contacts":"Right contacts").AddComponent<HandContacts>();hand.left=i==0;hand.trackingSpace=trackingSpace;hands[i]=hand;}
-        var light=new GameObject("Key light").AddComponent<Light>();light.type=LightType.Directional;light.intensity=1.15f;light.transform.rotation=Quaternion.Euler(50,-35,0);light.shadows=LightShadows.None;
-        RenderSettings.ambientLight=new Color(.55f,.55f,.55f);
+        lighting=new GameObject("Character lighting").AddComponent<LightingRig>();lighting.Init(cam.transform);
         var floor=new GameObject("Virtual collision floor");floor.transform.position=new Vector3(0,-.06f,0);var box=floor.AddComponent<BoxCollider>();box.size=new Vector3(12,.12f,12);
         models=gameObject.AddComponent<LocalModels>();Refresh();CreatePanel();SpawnDemo();message="Touch a button or pinch near an object. Controller: grip to grab, trigger to select.";
     }
@@ -72,7 +71,9 @@ public sealed class SandboxApp:MonoBehaviour {
             MakeButton("Hair/cloth motion",-.21f,-.295f,()=>{SandboxSettings.SecondaryMotion=!SandboxSettings.SecondaryMotion;message=$"Secondary motion {(SandboxSettings.SecondaryMotion?"ON":"OFF")} ({models.SecondaryJoints} joints in current model)";});
             MakeButton("Hand proxies",.21f,-.295f,()=>{SandboxSettings.ShowHandProxies=!SandboxSettings.ShowHandProxies;message="Hand proxy spheres "+(SandboxSettings.ShowHandProxies?"visible":"hidden")+" (collision unchanged)";});
             MakeButton("Next pose",-.21f,-.42f,NextPose);MakeButton("Rest pose",.21f,-.42f,()=>Direct(c=>c.Neutral()));
-            MakeButton("Main menu",0,-.545f,()=>SwitchPage(Page.Main));
+            MakeButton("Lighting preset",-.21f,-.545f,()=>message=lighting.NextPreset());MakeButton("Shadows",.21f,-.545f,()=>message=lighting.ToggleShadows());
+            MakeButton("Light -",-.21f,-.67f,()=>message=lighting.Brighter(-.15f));MakeButton("Light +",.21f,-.67f,()=>message=lighting.Brighter(.15f));
+            MakeButton("Light follows me",-.21f,-.795f,()=>message=lighting.ToggleFollow());MakeButton("Main menu",.21f,-.795f,()=>SwitchPage(Page.Main));
             break;
         default:
             MakeButton("Previous",-.21f,.08f,()=>{if(files.Length>0)index=(index+files.Length-1)%files.Length;});
