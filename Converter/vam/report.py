@@ -58,6 +58,20 @@ def markdown(r):
         L += ['## Clothing fit', ''] + [f"- {c['mesh']}: {c['vertices_pushed_outside_body']} vertices moved outside the body surface" for c in r['clothing_fit']] + ['']
     if r.get('expressions'):
         L += ['## Facial expressions', '', 'Morph targets: ' + (', '.join(r['expressions']['morph_targets']) or 'none'), '']
+    a = r.get('auto')
+    if a:
+        L += ['## Automatic mode', '', f"Package: `{a.get('package')}`"]
+        d = a.get('dependencies') or {}
+        if d:
+            L.append(f"Dependencies: {len(d.get('installed', []))} already installed, {len(d.get('downloaded', []))} downloaded from the VaM Hub, {len(d.get('missing', []))} missing.")
+            for x in d.get('downloaded', []):
+                L.append(f"- downloaded {x['file']} ({x.get('license')}, by {x.get('creator')})")
+            for x in d.get('missing', []):
+                L.append(f"- **missing** {x['package'] if isinstance(x, dict) else x}: {x.get('reason') if isinstance(x, dict) else ''}")
+        v = a.get('vam_export') or {}
+        if v:
+            L.append(f"VaM export: {v.get('request', {}).get('preset') or v.get('request', {}).get('scene')} in {v.get('seconds')} s")
+        L.append('')
     if r.get('warnings'):
         L += ['## Warnings', ''] + [f'- {w}' for w in r['warnings']] + ['']
     if r.get('unsupported'):

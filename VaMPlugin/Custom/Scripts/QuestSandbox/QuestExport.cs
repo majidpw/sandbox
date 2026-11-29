@@ -14,6 +14,7 @@
 // uvMappedMesh, morphedUVMappedMesh) and DAZBone. If a VaM update renames one of them the
 // plugin fails to compile; the VaM error log names the member to adjust in VaMAccess below.
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Text;
 using MVR.FileManagementSecure;
@@ -29,12 +30,16 @@ namespace QuestSandbox
         JSONStorableString status;
         JSONStorableFloat textureSize;
         JSONStorableBool includeClothing, includeHair;
+        AutoWorker auto;
+        void Update() { if (auto != null) auto.Tick(); }
 
         public override void Init()
         {
             if (containingAtom == null || containingAtom.type != "Person")
             {
-                SuperController.LogError("QuestExport: add this plugin to a Person atom.");
+                // Not on a Person: run as the converter's background worker (session plugin).
+                auto = new AutoWorker(this);
+                SuperController.LogMessage("QuestExport: automatic export worker active (watching " + AutoWorker.Folder + ").");
                 return;
             }
             status = new JSONStorableString("status", "Reset the pose, then export.");
@@ -54,7 +59,7 @@ namespace QuestSandbox
                 string name = Safe(containingAtom.uid);
                 string folder = OutRoot + "/" + name;
                 FileManagerSecure.CreateDirectory(folder);
-                var doc = Export(withBase);
+                var doc = Export(containingAtom, withBase, (int)textureSize.val, includeClothing.val, includeHair.val);
                 string path = folder + "/" + name + ".qsx.json";
                 FileManagerSecure.WriteAllText(path, doc.ToString());
                 status.val = "Exported " + path + "\n" + doc["notes"].Count + " note(s). Open it in ModelConverter.";
@@ -67,13 +72,13 @@ namespace QuestSandbox
             }
         }
 
-        JSONClass Export(bool withBase)
+        public static JSONClass Export(Atom containingAtom, bool withBase, int maxTexture, bool clothing, bool hair)
         {
             var doc = new JSONClass();
             doc["format"] = "qsx"; doc["version"].AsInt = 1; doc["exporter"] = "QuestExport " + Version;
             doc["atom"] = containingAtom.uid; doc["units"] = "meters"; doc["space"] = "unity-world";
             var notes = new JSONArray(); doc["notes"] = notes;
-            var textures = new TextureCache((int)textureSize.val);
+            var textures = new TextureCache(maxTexture);
 
             // Skeleton (world-space, current pose; expected to be the reset/bind pose).
             var bones = VaMAccess.Bones(containingAtom);
@@ -99,8 +104,8 @@ namespace QuestSandbox
             foreach (var dm in VaMAccess.Meshes(containingAtom))
             {
                 string kind = VaMAccess.Kind(dm.Component, containingAtom);
-                if (kind == "clothing" && !includeClothing.val) continue;
-                if (kind == "hair" && !includeHair.val) continue;
+                if (kind == "clothing" && !clothing) continue;
+                if (kind == "hair" && !hair) continue;
                 Mesh render = dm.Morphed != null ? dm.Morphed : dm.Rest;
                 if (render == null || render.vertexCount == 0) continue;
                 var m = new JSONClass();
@@ -137,7 +142,7 @@ namespace QuestSandbox
             return doc;
         }
 
-        int MaterialId(Material mat, JSONArray materials, Dictionary<Material, int> ids, TextureCache tex, JSONArray notes)
+        static int MaterialId(Material mat, JSONArray materials, Dictionary<Material, int> ids, TextureCache tex, JSONArray notes)
         {
             int id;
             if (ids.TryGetValue(mat, out id)) return id;
@@ -211,6 +216,87 @@ namespace QuestSandbox
             finally { RenderTexture.active = previous; RenderTexture.ReleaseTemporary(rt); }
             cache[source] = done;
             return done;
+        }
+    }
+
+    // Background worker for ModelConverter's fully automatic mode. The converter writes
+    // Saves/QuestExport/auto/request.json; this worker spawns a fresh Person in the default pose,
+    // applies the requested appearance preset (or loads the scene if no preset is given), waits for
+    // VaM to finish loading, exports to the requested .qsx.json, writes a .done/.error marker and
+    // quits VaM if asked. It writes a heartbeat so the converter knows the worker is running.
+    class AutoWorker
+    {
+        public const string Folder = "Saves/QuestExport/auto";
+        readonly MVRScript host; float nextPoll, nextBeat; bool busy;
+        public AutoWorker(MVRScript script) { host = script; FileManagerSecure.CreateDirectory(Folder); }
+
+        public void Tick()
+        {
+            if (Time.unscaledTime > nextBeat) { nextBeat = Time.unscaledTime + 2f; FileManagerSecure.WriteAllText(Folder + "/alive.txt", System.DateTime.UtcNow.ToString("o")); }
+            if (busy || Time.unscaledTime < nextPoll) return;
+            nextPoll = Time.unscaledTime + 1f;
+            string req = Folder + "/request.json";
+            if (!FileManagerSecure.FileExists(req)) return;
+            busy = true;
+            JSONNode r = JSON.Parse(FileManagerSecure.ReadAllText(req));
+            FileManagerSecure.DeleteFile(req);
+            host.StartCoroutine(Run(r));
+        }
+
+        IEnumerator Run(JSONNode r)
+        {
+            string id = r["id"], output = r["output"], preset = r["preset"], scene = r["scene"];
+            Atom person = null; string stage = "start";
+            System.Exception failure = null;
+            var sc = SuperController.singleton;
+            // Phase 1: load content (scene, or a new default Person + appearance preset).
+            if (!string.IsNullOrEmpty(preset))
+            {
+                stage = "spawn person";
+                string atomId = "QuestExport_" + id;
+                yield return host.StartCoroutine(sc.AddAtomByType("Person", atomId));
+                person = sc.GetAtomByUid(atomId);
+                if (person == null) failure = new System.Exception("could not create a Person atom");
+                else
+                {
+                    stage = "apply appearance preset";
+                    var presets = person.GetStorableByID("AppearancePresets");
+                    if (presets == null) failure = new System.Exception("AppearancePresets storable not found");
+                    else
+                    {
+                        var url = presets.GetUrlJSONParam("presetBrowsePath");
+                        if (url == null) failure = new System.Exception("presetBrowsePath not found");
+                        else { url.val = preset; presets.CallAction("LoadPreset"); }
+                    }
+                }
+            }
+            else if (!string.IsNullOrEmpty(scene))
+            {
+                stage = "load scene";
+                sc.Load(scene);
+            }
+            // Phase 2: wait for VaM to finish loading morphs, clothing and hair.
+            float settle = Time.unscaledTime + (r["settle_seconds"] != null ? r["settle_seconds"].AsFloat : 8f);
+            float giveUp = Time.unscaledTime + 300f;
+            while (failure == null && (sc.isLoading || Time.unscaledTime < settle) && Time.unscaledTime < giveUp) yield return null;
+            // Phase 3: export.
+            if (failure == null)
+            {
+                try
+                {
+                    stage = "export";
+                    if (person == null) foreach (var a in sc.GetAtoms()) if (a.type == "Person") { person = a; break; }
+                    if (person == null) throw new System.Exception("no Person atom in the loaded content");
+                    var doc = QuestExport.Export(person, r["with_base"].AsBool, r["max_texture"] != null ? r["max_texture"].AsInt : 4096, true, true);
+                    if (string.IsNullOrEmpty(preset)) doc["notes"].Add("Exported from a scene: the pose was not reset; the converter warns if bones look posed.");
+                    FileManagerSecure.WriteAllText(output, doc.ToString());
+                    FileManagerSecure.WriteAllText(Folder + "/" + id + ".done", output);
+                }
+                catch (System.Exception e) { failure = e; }
+            }
+            if (failure != null) FileManagerSecure.WriteAllText(Folder + "/" + id + ".error", stage + ": " + failure.Message);
+            busy = false;
+            if (r["quit"].AsBool) Application.Quit();
         }
     }
 

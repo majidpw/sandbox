@@ -204,6 +204,12 @@ def build_parser():
     v.add_argument('--no-hair-bones', action='store_true'); v.add_argument('--no-clothing-fit', action='store_true')
     v.add_argument('--no-preview', action='store_true')
     v.add_argument('--export', choices=['full', 'outfit', 'hair'], default='full', help='full character, or outfit/hair only for swapping in the APK')
+    x = s.add_parser('vam-auto', help='One click: .var -> download dependencies (VaM Hub) -> export in your VaM (background) -> Quest GLB')
+    x.add_argument('var', type=P); x.add_argument('output', type=P); x.add_argument('--vam-root', required=True)
+    x.add_argument('--mode', choices=['quest', 'high'], default='quest'); x.add_argument('--texture-size', type=int, default=0, choices=[0, 512, 1024, 2048, 4096])
+    x.add_argument('--no-download', action='store_true', help='do not fetch missing dependencies')
+    x.add_argument('--i-am-18-and-accept-vam-hub-terms', dest='hub_consent', action='store_true',
+                   help='required for Hub downloads: you confirm you are 18+ and accept the VaM Hub terms and package licenses')
     w = s.add_parser('vam-deps', help='List what a VaM preset/package references and whether it resolves locally')
     w.add_argument('input', type=P); w.add_argument('--vam-root')
     return p
@@ -224,6 +230,13 @@ def run(argv):
             result = inspect_var(args.var)
         elif args.cmd == 'resolve':
             result = resolve_dependencies(args.var, args.packages_dir)
+        elif args.cmd == 'vam-auto':
+            from vam import pipeline
+            opts = pipeline.Options(mode=args.mode, texture_size=args.texture_size, vam_root=args.vam_root,
+                                    progress=lambda f, m: sys.__stderr__.write(f'[{f:4.0%}] {m}\n') if sys.__stderr__ else None)
+            r = pipeline.auto_convert(args.var, args.output, opts, hub_consent=args.hub_consent, download_dependencies=not args.no_download)
+            brief = {k: r.get(k) for k in ('status', 'error', 'output', 'warnings')}; brief['auto'] = r.get('auto'); brief['report'] = str(args.output) + '.report.md'
+            return (0 if r.get('status') == 'ok' else 1), json.dumps(brief, indent=2, default=str)
         elif args.cmd == 'vam-deps':
             from vam import pipeline
             result = pipeline.inspect_dependencies(args.input, args.vam_root)

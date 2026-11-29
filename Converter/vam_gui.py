@@ -53,6 +53,8 @@ class VaMTab(ttk.Frame):
         self.mode = tk.StringVar(value=s.get('mode', 'quest')); self.tex = tk.StringVar(value=str(s.get('texture_size', 0)))
         self.hair = tk.BooleanVar(value=True); self.fit = tk.BooleanVar(value=True); self.export = tk.StringVar(value='full')
         self.expr = tk.StringVar(value=s.get('expressions', ''))
+        self.automatic = tk.BooleanVar(value=s.get('automatic', True)); self.download = tk.BooleanVar(value=s.get('download_deps', True))
+        self.hub_consent = bool(s.get('hub_consent'))
         self.q = queue.Queue(); self.busy = False; self.photo = None; self.last = None
         self.columnconfigure(1, weight=1)
         drop = ttk.Label(self, text='Drop a VaM character here: QuestExport .qsx.json, .var, .vap or appearance .json' if dnd else
@@ -79,13 +81,16 @@ class VaMTab(ttk.Frame):
         ttk.Checkbutton(opts, text='Fit clothing to body', variable=self.fit).pack(side='left', padx=6)
         ttk.Label(opts, text='Export').pack(side='left', padx=(12, 2))
         ttk.Combobox(opts, textvariable=self.export, values=['full', 'outfit', 'hair'], width=7, state='readonly').pack(side='left')
+        auto_row = ttk.Frame(self); auto_row.grid(row=11, columnspan=3, sticky='w')
+        ttk.Checkbutton(auto_row, text='Fully automatic for .var files (runs my VaM in the background)', variable=self.automatic).pack(side='left')
+        ttk.Checkbutton(auto_row, text='Download missing dependencies from the VaM Hub', variable=self.download).pack(side='left', padx=12)
         bar = ttk.Frame(self); bar.grid(row=7, columnspan=3, sticky='w', pady=4)
         self.b_check = ttk.Button(bar, text='Check dependencies', command=self.check); self.b_check.pack(side='left', padx=(0, 8))
         self.b_convert = ttk.Button(bar, text='Convert', command=self.convert); self.b_convert.pack(side='left', padx=(0, 8))
         self.b_send = ttk.Button(bar, text='Send to Quest (USB)', command=self.send, state='disabled'); self.b_send.pack(side='left', padx=(0, 8))
         self.progress = ttk.Progressbar(self, maximum=1.0); self.progress.grid(row=8, columnspan=3, sticky='ew', pady=4)
         self.step = ttk.Label(self, text='Idle'); self.step.grid(row=9, columnspan=3, sticky='w')
-        body = ttk.PanedWindow(self, orient='horizontal'); body.grid(row=10, columnspan=3, sticky='nsew', pady=6); self.rowconfigure(10, weight=1)
+        body = ttk.PanedWindow(self, orient='horizontal'); body.grid(row=12, columnspan=3, sticky='nsew', pady=6); self.rowconfigure(12, weight=1)
         self.preview = ttk.Label(body, text='Source / converted previews appear here', anchor='center'); body.add(self.preview, weight=1)
         self.log = tk.Text(body, wrap='word', width=60); body.add(self.log, weight=1)
         self.after(100, self.poll)
@@ -129,7 +134,8 @@ class VaMTab(ttk.Frame):
         self.log.insert('end', str(s) + '\n'); self.log.see('end')
 
     def remember(self):
-        save_settings({'vam_root': self.vam.get(), 'base_qsx': self.base.get(), 'mode': self.mode.get(), 'texture_size': int(self.tex.get() or 0), 'expressions': self.expr.get()})
+        save_settings({'vam_root': self.vam.get(), 'base_qsx': self.base.get(), 'mode': self.mode.get(), 'texture_size': int(self.tex.get() or 0), 'expressions': self.expr.get(),
+                       'automatic': self.automatic.get(), 'download_deps': self.download.get(), 'hub_consent': self.hub_consent})
 
     # ---- actions
     def background(self, fn):
@@ -162,6 +168,19 @@ class VaMTab(ttk.Frame):
                                 expression_morphs=[e for e in self.expr.get().split(';') if e.strip()], export=self.export.get(),
                                 progress=lambda f, m: self.q.put(('progress', (f, m))))
         src, dst = self.src.get(), self.dst.get()
+        if self.automatic.get() and src.lower().endswith('.var'):
+            if not self.vam.get():
+                messagebox.showinfo('VaM folder needed', 'Select your VaM folder (the one with VaM.exe and AddonPackages).'); return
+            if self.download.get() and not self.hub_consent:
+                self.hub_consent = messagebox.askyesno('VaM Hub notice',
+                    'Missing dependency packages are downloaded from the official VaM Hub (hub.virtamate.com).\n\n'
+                    'The VaM Hub is an adult website. By continuing you confirm that you are at least 18 years old '
+                    '(and the age of consent where you live), that you have the legal right to access adult material, '
+                    'and that you accept the Hub\'s terms and each package\'s license.\n\nDo you confirm?')
+                self.remember()
+            consent = self.hub_consent; download = self.download.get()
+            self.background(lambda: ('report', pipeline.auto_convert(src, dst, opts, hub_consent=consent, download_dependencies=download)))
+            return
         self.background(lambda: ('report', pipeline.convert(src, dst, opts)))
 
     def send(self):

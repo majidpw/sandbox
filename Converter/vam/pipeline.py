@@ -642,3 +642,39 @@ def inspect_dependencies(path, vam_root=None):
     s = app.summary()
     return {'kind': 'VaM appearance preset', 'rows': rows,
             'summary': f"{s['morphs_nonzero']} active morphs ({s['custom_morphs']} custom), {len(s['clothing'])} clothing, {len(s['hair'])} hair, {s['texture_slots']} texture slots"}
+
+
+def auto_convert(var_path, output_glb, opts, hub_consent=False, download_dependencies=True, hub_client=None, launcher=None):
+    """One click: .var -> (download missing dependencies from the VaM Hub) -> automatic export in the
+    user's VaM (background) -> Quest GLB. Returns the conversion report with 'auto' details merged in."""
+    from . import hub as hubmod, auto
+    log = Log(opts.progress)
+    var_path = pathlib.Path(var_path)
+    details = {'package': var_path.name}
+    try:
+        if not opts.vam_root:
+            raise ConversionError('Select your VaM folder (the one with VaM.exe and AddonPackages).')
+        fs = VaMFileSystem(opts.vam_root)
+        if download_dependencies:
+            log(0.02, 'Checking dependencies')
+            client = hub_client or hubmod.HubClient(consent=hub_consent)
+            dep = hubmod.ensure_dependencies(var_path, fs, client, progress=lambda m, f: log(0.05, m))
+            details['dependencies'] = dep
+            if dep['missing'] and not hub_consent:
+                details['dependency_note'] = 'Hub downloads need your one-time confirmation of the VaM Hub 18+ notice.'
+        qsx_path, info = auto.export_with_vam(var_path, opts.vam_root, progress=lambda f, m: log(f, m), launcher=launcher)
+        details['vam_export'] = info
+        fwd = opts.progress
+        opts.progress = (lambda f, m: fwd(0.55 + f * 0.45, m)) if fwd else None
+        report = convert(qsx_path, output_glb, opts)
+        opts.progress = fwd
+    except (ConversionError, auto.AutoExportError, hubmod.HubError, OSError) as e:
+        report = {'status': 'failed', 'error': str(e), 'input': str(var_path), 'output': str(output_glb), 'mode': opts.mode,
+                  'converter': CONVERTER_VERSION, 'warnings': [], 'unsupported': []}
+    report['auto'] = details
+    missing = (details.get('dependencies') or {}).get('missing') or []
+    if missing:
+        report.setdefault('warnings', []).append(f'{len(missing)} dependency package(s) could not be installed automatically: ' +
+                                                 ', '.join(m['package'] if isinstance(m, dict) else m for m in missing) + '. Items from them may be missing in the export.')
+    _write_report(output_glb, report)
+    return report
