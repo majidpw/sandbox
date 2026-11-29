@@ -36,7 +36,25 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       available: ${{ steps.check.outputs.available }}
+      unity_changed: ${{ steps.changes.outputs.unity }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # Only rebuild the APK / rerun Unity tests when the Quest app itself changed
+      # (Unity assets, packages or project settings). Manual runs (Run workflow) always build.
+      - id: changes
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BEFORE" 2>/dev/null; then
+            echo "unity=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if git diff --name-only "$BEFORE" "${{ github.sha }}" | grep -qE '^(Assets/|Packages/|ProjectSettings/)'; then
+            echo "unity=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "unity=false" >> "$GITHUB_OUTPUT"; echo "::notice title=APK not rebuilt::No Quest app (Unity) files changed in this push."
+          fi
       - id: check
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
@@ -111,7 +129,7 @@ jobs:
   unity-tests:
     name: Unity EditMode + PlayMode tests
     needs: license
-    if: needs.license.outputs.available == 'true' && github.event_name != 'pull_request'   # one Unity build per push (the branch run)
+    if: needs.license.outputs.available == 'true' && github.event_name != 'pull_request' && needs.license.outputs.unity_changed == 'true'   # only when the Quest app changed
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -160,7 +178,7 @@ jobs:
   apk:
     name: Build QuestSandbox.apk (Android ARM64 IL2CPP)
     needs: license
-    if: needs.license.outputs.available == 'true' && github.event_name != 'pull_request'   # one Unity build per push (the branch run)
+    if: needs.license.outputs.available == 'true' && github.event_name != 'pull_request' && needs.license.outputs.unity_changed == 'true'   # only when the Quest app changed
     runs-on: ubuntu-latest
     timeout-minutes: 180   # first build without Library cache compiles all shader variants
     steps:
