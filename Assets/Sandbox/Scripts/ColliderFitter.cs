@@ -37,9 +37,10 @@ public static class ColliderFitter {
             float len = Vector3.Distance(a, b) + r;
             fits[i] = MakeFit(t, (a + b) * .5f, axis, r, Mathf.Max(2 * r, len), false);
         }
-        var samples = new List<float>[fits.Length];
+        var samples = new List<float>[fits.Length];   // perpendicular distance to the bone axis
+        var along = new List<float>[fits.Length];     // position along the bone segment (0 = joint, 1 = segment end)
         var tMin = new float[fits.Length]; var tMax = new float[fits.Length];
-        for (int i = 0; i < fits.Length; i++) { samples[i] = new List<float>(); tMin[i] = float.MaxValue; tMax[i] = float.MinValue; }
+        for (int i = 0; i < fits.Length; i++) { samples[i] = new List<float>(); along[i] = new List<float>(); tMin[i] = float.MaxValue; tMax[i] = float.MinValue; }
         var owner = BuildOwnerLookup(map);
         int used = 0, unreadable = 0;
         var baked = new Mesh();
@@ -61,8 +62,8 @@ public static class ColliderFitter {
                 GetSegment(map, body, out var a, out var b);
                 var ab = b - a; float len2 = ab.sqrMagnitude;
                 float tt = len2 > 1e-8f ? Vector3.Dot(p - a, ab) / len2 : 0;
-                var closest = a + ab * Mathf.Clamp01(tt);
-                samples[body].Add(Vector3.Distance(p, closest));
+                samples[body].Add(Vector3.Distance(p, a + ab * tt));
+                along[body].Add(tt);
                 tMin[body] = Mathf.Min(tMin[body], tt); tMax[body] = Mathf.Max(tMax[body], tt);
                 used++;
             }
@@ -71,13 +72,18 @@ public static class ColliderFitter {
         int fitted = 0;
         for (int i = 0; i < fits.Length; i++) {
             if (samples[i].Count < MinVertices) continue;
-            samples[i].Sort();
-            float r = samples[i][Mathf.Clamp((int)(samples[i].Count * Percentile), 0, samples[i].Count - 1)];
+            // Radius from skin alongside the bone only: vertices beyond the segment (feet below shins,
+            // hands beyond forearms, toes) must not inflate the limb radius; they only extend the length.
+            var radial = new List<float>();
+            for (int k = 0; k < samples[i].Count; k++) if (along[i][k] >= -.05f && along[i][k] <= 1.05f) radial.Add(samples[i][k]);
+            if (radial.Count < MinVertices) radial = samples[i];
+            radial.Sort();
+            float r = radial[Mathf.Clamp((int)(radial.Count * Percentile), 0, radial.Count - 1)];
             r = Mathf.Clamp(r, .015f * scale, .3f * scale);
             GetSegment(map, i, out var a, out var b);
             var ab = b - a;
             // Extend leaf bodies (head, forearms with hands, shins with feet) to cover their skin.
-            float lo = Mathf.Clamp(tMin[i], -.25f, 0f), hi = Mathf.Clamp(tMax[i], 1f, HumanoidMap.End[i] < 0 ? 2.2f : 1.15f);
+            float lo = Mathf.Clamp(tMin[i], -.25f, 0f), hi = Mathf.Clamp(tMax[i], 1f, HumanoidMap.End[i] < 0 ? 4f : 1.15f);
             var a2 = a + ab * lo; var b2 = a + ab * hi;
             // Keep the capsule off the parent joint so neighbours do not overlap heavily.
             var axis = ab.sqrMagnitude > 1e-8f ? ab.normalized : map.Bones[i].up;
