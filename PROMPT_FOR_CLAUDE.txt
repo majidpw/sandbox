@@ -1,0 +1,39 @@
+You are the lead Unity XR engineer for this existing project. Read START_HERE.txt,
+CLAUDE.md, README.md and ACCEPTANCE.md. Then work directly in this folder and
+finish the project as far as the locally installed tools and authorized assets permit.
+Do not just give me instructions or regenerate a skeleton. Execute the work, fix
+errors, and produce actual deliverables. Use Unity 6 with Android ARM64 IL2CPP and
+Quest 3/3S OpenXR. Keep the existing source and the original robot sample.
+
+1. Detect Unity, Android toolchain, Blender, Python and ADB. If a required tool,
+license activation, download, asset or physical device is missing, identify exactly
+what I must provide and continue independent tasks. Restore compatible packages,
+configure Android OpenXR loader, Quest support, AR camera/session, optical hands,
+Oculus Touch profile and alpha passthrough. Create the scene and verify package APIs
+rather than guessing. Configure runtime glTF shader inclusion and input as needed.
+2. Build the APK using Tools/build.ps1; resolve every compilation error and retry.
+Check actual APK signature/package/ARM64 contents. Do not generate a dummy APK.
+3. Complete and test passthrough toggle, local model library, controller input,
+26-joint hand tracking, finger contact and grabbing, tracking-loss recovery, pose
+springs, passive ragdoll and static modes. Improve generic collider fitting,
+joint limits and motion stability. Add nonsexual general-purpose character IK,
+optional secondary motion for hair/clothing, and soft deformation as performance
+allows. Keep collision proxies separate from visual deformation; report what works.
+Add settings, reset/recenter, reasonable mobile budgets and stable frame timing.
+4. Complete the standalone Windows converter UI and CLI. Preserve exported mesh
+skin, shape keys, textures and animations; validate GLB output and offer optimization
+options that do not destroy morphs. Support authorized embedded GLB extraction.
+For native VaM presets, inspect actual authorized sample packages and dependencies;
+implement mesh reconstruction only if exact topology, legitimate base mesh, morph
+format and texture sources are available. Never claim preset conversion without
+those prerequisites. Never execute imported VaM plugins or bypass asset licenses.
+5. Run Python tests and Unity compile/build checks. If a Quest is connected and
+USB debugging authorized, test on it with the original robot and nonsexual test
+props, then measure frame timing and tracking/physics stability. If no headset,
+mark on-device tests not run. Do not invent results.
+6. Deliver Builds/QuestSandbox.apk, working Converter/launch.bat, a local converter
+EXE if feasible, and Builds/VERIFICATION.md with exact tool/package versions,
+commands, logs, test results, APK SHA256, known limitations and usage steps. Keep
+working through errors until actual build or an external blocker. No cloud runtime
+or PC connection required after APK installation and model transfer.
+7. Preserve the v0.4 general-purpose Character controls page. Verify orientation, head gaze, neutral pose, upper-arm calibration and return navigation on supported static clothed rigs. Keep existing physics modes separate from transform editing. Validate the new C# source with Unity and check on-device results where available. Use existing GLB selection for complete clothed outfit variants and ordinary physics test objects.

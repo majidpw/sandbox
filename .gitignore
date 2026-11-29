@@ -1,0 +1,8 @@
+Library/
+Temp/
+Logs/
+Obj/
+UserSettings/
+Builds/
+__pycache__/
+*.pyc

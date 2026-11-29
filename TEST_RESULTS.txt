@@ -1,0 +1,12 @@
+test_corrupt (test_converter.ConverterTest.test_corrupt) ... ok
+test_external_uri (test_converter.ConverterTest.test_external_uri) ... ok
+test_failed_extraction_keeps_output (test_converter.ConverterTest.test_failed_extraction_keeps_output) ... ok
+test_sample (test_converter.ConverterTest.test_sample) ... ok
+test_var_roundtrip (test_converter.ConverterTest.test_var_roundtrip) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.006s
+
+OK
+
+v0.4: Python converter regression tests: 5 passed. New C# controls not compiled or tested in Unity or on Quest. No APK generated.

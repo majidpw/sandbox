@@ -1,0 +1,15 @@
+QUEST CHARACTER SANDBOX v0.3 — CLAUDE CODE HANDOFF
+
+1. Extract the entire ZIP to a Windows folder, e.g. C:\QuestSandbox.
+2. Open that folder in Claude Code (not just the Claude chat file upload).
+3. Paste the entire text in PROMPT_FOR_CLAUDE.txt.
+4. Allow Claude Code to use local terminal and edit the project. Install Unity Hub,
+   Unity 6.0 + Android SDK/NDK/JDK and Blender if needed; sign in to Unity if asked.
+5. Actual APK target: Builds\QuestSandbox.apk. Converter: Converter\launch.bat.
+6. Read the verification report that Claude must generate before sideloading.
+
+This is enhanced source, not a compiled APK. The included Python tests pass.
+No Unity compile, Android build, Blender conversion or Quest hardware test was
+performed in this environment. Native VaM appearance reconstruction and desktop-
+quality soft body, hair, cloth and IK are not finished. The converter works with
+exported meshes or already complete GLBs contained in a VAR; presets are not meshes.
