@@ -148,6 +148,9 @@ jobs:
         with:
           name: evidence-unity-tests
           path: test-results
+      - name: Make Library readable for the cache
+        if: always() && !cancelled()
+        run: sudo chown -R "$(id -u):$(id -g)" Library || true
       - uses: actions/cache/save@v6
         if: always() && !cancelled()
         with:
@@ -197,7 +200,11 @@ jobs:
           manualExit: true
           versioning: None
           allowDirtyBuild: true
+      # GameCI v6's post-build validation reports an error even after Unity prints "Build succeeded";
+      # the next step is the real gate (APK present, Unity summary says Succeeded, signed, ARM64).
       - name: Build APK (Unity pass 2)
+        id: unitybuild
+        continue-on-error: true
         uses: game-ci/unity-builder@v6
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
@@ -230,6 +237,7 @@ jobs:
           mkdir -p out
           cp "$APK" out/QuestSandbox.apk
           SUMMARY=$(find build -name unity-build-summary.txt | head -1); [ -n "$SUMMARY" ] && cp "$SUMMARY" out/
+          grep -q "^result: Succeeded" "$SUMMARY" || { echo "::error::Unity build summary does not report success"; cat "$SUMMARY"; exit 1; }
           {
             echo "apk: QuestSandbox.apk"
             echo "sha256: $(sha256sum out/QuestSandbox.apk | cut -d' ' -f1)"
@@ -254,6 +262,9 @@ jobs:
             out/apk-inspection.txt
             out/unity-build-summary.txt
           if-no-files-found: error
+      - name: Make Library readable for the cache
+        if: always() && !cancelled()
+        run: sudo chown -R "$(id -u):$(id -g)" Library || true
       - uses: actions/cache/save@v6
         if: always() && !cancelled()
         with:
