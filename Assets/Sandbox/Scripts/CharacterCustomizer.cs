@@ -47,7 +47,7 @@ public sealed class CharacterCustomizer : MonoBehaviour {
         foreach (var smr in GetComponentsInChildren<SkinnedMeshRenderer>(true))
             foreach (var b in smr.bones) if (b && !bones.ContainsKey(b.name)) bones[b.name] = b;
         foreach (var r in GetComponentsInChildren<Renderer>(true))
-            foreach (var m in r.materials) {
+            foreach (var m in Mats(r)) {
                 if (m.HasProperty(BaseColor) && !originalColor.ContainsKey(m)) originalColor[m] = m.GetColor(BaseColor);
                 if (m.HasProperty(BaseTex) && !originalTex.ContainsKey(m)) originalTex[m] = m.GetTexture(BaseTex);
             }
@@ -89,6 +89,8 @@ public sealed class CharacterCustomizer : MonoBehaviour {
         return $"{(kind == "hair" ? "Hair" : "Outfit")}: {label}";
     }
 
+    // Instances at runtime (per-character tints); shared in edit mode (tests) where instancing leaks.
+    static Material[] Mats(Renderer r) => Application.isPlaying ? r.materials : r.sharedMaterials;
     static void Kill(Object o) { if (Application.isPlaying) Destroy(o); else DestroyImmediate(o); }
 
     public string UseBuiltIn(string kind) {
@@ -126,7 +128,7 @@ public sealed class CharacterCustomizer : MonoBehaviour {
         var grey = new Color(.82f, .82f, .82f);
         foreach (var r in GetComponentsInChildren<Renderer>(true)) {
             string kind = Kind(r);
-            foreach (var m in r.materials) {
+            foreach (var m in Mats(r)) {
                 if (!originalColor.TryGetValue(m, out var c0)) continue;
                 Color tint = Color.white;
                 bool isSkin = kind == "body" && !NonSkinWords.Any(w => m.name.ToLowerInvariant().Contains(w));
@@ -197,7 +199,7 @@ public sealed class CharacterCustomizer : MonoBehaviour {
         if (!blend) { var sh = Shader.Find("Sprites/Default"); if (sh) blend = new Material(sh); }
         foreach (var r in GetComponentsInChildren<Renderer>(true)) {
             if (Kind(r) != "body") continue;
-            foreach (var m in r.materials) {
+            foreach (var m in Mats(r)) {
                 if (!originalTex.TryGetValue(m, out var baseTex) || !baseTex) continue;
                 string mat = m.name.Replace(" (Instance)", "").ToLowerInvariant();
                 bool skin = !NonSkinWords.Any(w => mat.Contains(w));

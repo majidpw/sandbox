@@ -105,6 +105,11 @@ public static class ColliderFitter {
         var t = map.Bones[i]; a = t.position;
         int end = HumanoidMap.End[i];
         if (end >= 0 && map.Bones[end]) { b = map.Bones[end].position; return; }
+        // Head: axis continues up the neck (children are eyes/hair/jaw and point sideways or backwards).
+        if (i == (int)Body.Head && HumanoidMap.Parent[i] >= 0 && map.Bones[HumanoidMap.Parent[i]]) {
+            var up = a - map.Bones[HumanoidMap.Parent[i]].position;
+            b = a + (up.sqrMagnitude > 1e-8f ? up.normalized : Vector3.up) * .12f * Mathf.Max(.001f, t.lossyScale.y); return;
+        }
         Transform child = null; float best = 0;
         foreach (Transform c in t) { float d = Vector3.Distance(c.position, a); if (d > best) { best = d; child = c; } }
         if (child && best > .01f) { b = child.position; return; }

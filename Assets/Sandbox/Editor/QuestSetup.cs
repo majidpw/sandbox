@@ -147,7 +147,10 @@ public static class QuestSetup {
             if (list.GetArrayElementAtIndex(i).objectReferenceValue is Shader s && DroppedShaders.Contains(s.name)) list.DeleteArrayElementAtIndex(i);
         // The scene uses no fog and no lightmaps: strip those variants (Always-Included shaders otherwise
         // compile every combination; the first CI build spent most of its time on glTF variants).
-        void Set(string name, int value) { var p = so.FindProperty(name); if (p != null) p.intValue = value; }
+        void Set(string name, int value) {
+            var p = so.FindProperty(name); if (p == null) return;
+            if (p.propertyType == SerializedPropertyType.Boolean) p.boolValue = value != 0; else p.intValue = value;  // keep-flags are bools
+        }
         Set("m_LightmapStripping", 1); Set("m_FogStripping", 1);
         foreach (var keep in new[] { "m_LightmapKeepPlain", "m_LightmapKeepDirCombined", "m_LightmapKeepDynamicPlain", "m_LightmapKeepDynamicDirCombined",
                                      "m_LightmapKeepShadowMask", "m_LightmapKeepSubtractive", "m_FogKeepLinear", "m_FogKeepExp", "m_FogKeepExp2" }) Set(keep, 0);
