@@ -67,6 +67,8 @@ public static class QuestSetup {
         PlayerSettings.SetGraphicsAPIs(BuildTarget.Android, new[] { GraphicsDeviceType.Vulkan });
         PlayerSettings.defaultInterfaceOrientation = UIOrientation.LandscapeLeft;
         PlayerSettings.SetManagedStrippingLevel(android, ManagedStrippingLevel.Minimal);
+        // "Faster (smaller) builds": less generated C++ for IL2CPP to compile; runtime impact is negligible here.
+        PlayerSettings.SetIl2CppCodeGeneration(android, Il2CppCodeGeneration.OptimizeSize);
         EditorUserBuildSettings.buildAppBundle = false;
         var defines = PlayerSettings.GetScriptingDefineSymbols(android).Split(';').Where(s => s.Length > 0).ToList();
         foreach (var d in Defines.Split(';')) if (!defines.Contains(d)) defines.Add(d);

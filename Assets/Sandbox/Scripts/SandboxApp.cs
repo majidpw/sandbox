@@ -45,12 +45,32 @@ public sealed class SandboxApp:MonoBehaviour {
         avgFrame=Mathf.Lerp(avgFrame,Time.unscaledDeltaTime,.05f);
         worstFrame=Mathf.Max(worstFrame,Time.unscaledDeltaTime);if(Time.unscaledTime>worstReset){worstReset=Time.unscaledTime+5;worstFrame=Time.unscaledDeltaTime;}
         var controller=InputDevices.GetDeviceAtXRNode(XRNode.LeftHand);controller.TryGetFeatureValue(CommonUsages.menuButton,out bool menu);if(menu&&!lastMenu)RecenterPanel();lastMenu=menu;
+        MoveWithSticks();
         if(Time.unscaledTime>originCheck){originCheck=Time.unscaledTime+2;inputs.Clear();SubsystemManager.GetSubsystems(inputs);foreach(var sub in inputs)if(sub.running&&sub.GetTrackingOriginMode()!=TrackingOriginModeFlags.Floor)sub.TrySetTrackingOriginMode(TrackingOriginModeFlags.Floor);}
         if(status){
             string handState=$"L:{HandState(hands[0])} R:{HandState(hands[1])}";
             string physics=mode switch{PhysicsMode.Static=>"OFF",PhysicsMode.PoseSprings=>"POSE",PhysicsMode.ActiveRagdoll=>"ACTIVE",_=>"RAGDOLL"};
             status.text=$"{(passthrough?"MR":"Opaque")} | Physics {physics} | {1f/Mathf.Max(.001f,avgFrame):F0} fps (min {1f/Mathf.Max(.001f,worstFrame):F0}) | {perf.Status()} | {handState}\n{(files.Length>0?Path.GetFileName(files[index]):"No GLB in Models folder")} | page: {page}\n{(room.Touching?"Touch the floor…":message)}";
         }
+    }
+    // Controller sticks: left = move forward/back (and sideways) relative to where you look,
+    // right = up/down (and rotate). Static characters move directly; pose/active physics characters
+    // move their anchor (never teleported); passive ragdolls are not moved.
+    const float MoveSpeed=.8f, LiftSpeed=.5f, TurnSpeed=70f, Deadzone=.2f;
+    void MoveWithSticks(){
+        if(!models||!models.Current||models.Busy)return;
+        var l=InputDevices.GetDeviceAtXRNode(XRNode.LeftHand);var r=InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
+        l.TryGetFeatureValue(CommonUsages.primary2DAxis,out Vector2 ls);r.TryGetFeatureValue(CommonUsages.primary2DAxis,out Vector2 rs);
+        if(ls.magnitude<Deadzone)ls=Vector2.zero;if(rs.magnitude<Deadzone)rs=Vector2.zero;
+        if(ls==Vector2.zero&&rs==Vector2.zero)return;
+        var fwd=cam.transform.forward;fwd.y=0;fwd=fwd.sqrMagnitude>1e-4f?fwd.normalized:Vector3.forward;var right=Vector3.Cross(Vector3.up,fwd);
+        float dt=Time.deltaTime;
+        var delta=(fwd*ls.y+right*ls.x)*MoveSpeed*dt+Vector3.up*rs.y*LiftSpeed*dt;
+        float yaw=rs.x*TurnSpeed*dt;
+        var t=models.Current.transform;var rag=models.Current.GetComponent<RagdollController>();
+        if(rag){if(!rag.MoveAnchor(delta,yaw))message="Passive ragdoll: switch to Pose or Active mode to move it with the sticks.";return;}
+        if(models.Current.GetComponentInChildren<Rigidbody>())return;
+        t.position+=delta;if(yaw!=0)t.RotateAround(t.position,Vector3.up,yaw);
     }
     static string HandState(HandContacts h)=>!h?"-":h.Tracked?"hand":h.ControllerActive?"ctrl":"-";
     Vector3? LowestHandPoint(){Vector3? best=null;foreach(var h in hands){var p=h?h.LowestPoint():null;if(p.HasValue&&(!best.HasValue||p.Value.y<best.Value.y))best=p;}return best;}

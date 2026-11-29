@@ -59,6 +59,24 @@ public sealed class RagdollController : MonoBehaviour {
         if (severity > 0) ImpactFactor = Mathf.Min(ImpactFactor, Mathf.Lerp(1f, .1f, Mathf.Clamp01(severity)));
     }
 
+    // Moves the point the muscles/balance assist hold the pelvis to (stick locomotion). Pose-spring rigs
+    // move their kinematic pelvis with it; active ragdolls are pulled along by the balance assist.
+    // Passive ragdolls have no anchor and are not moved.
+    public bool MoveAnchor(Vector3 delta, float yawDegrees) {
+        if (!Driven || bodies == null || !bodies[0]) return false;
+        anchorPos += delta;
+        if (Mathf.Abs(yawDegrees) > 1e-4f) {
+            var q = Quaternion.AngleAxis(yawDegrees, Vector3.up);
+            anchorRot = q * anchorRot;
+        }
+        if (Mode == PhysicsMode.PoseSprings) {
+            var hips = bodies[0];
+            hips.MovePosition(anchorPos + anchorRot * restOffset[0]);
+            hips.MoveRotation(anchorRot * restRotation[0]);
+        }
+        return true;
+    }
+
     public void Recover() {
         if (Mode == PhysicsMode.PassiveRagdoll || Mode == PhysicsMode.PoseSprings) { SnapToRest(); return; }
         recovering = true; recoverTimer = 0; bodies[0].isKinematic = true;
