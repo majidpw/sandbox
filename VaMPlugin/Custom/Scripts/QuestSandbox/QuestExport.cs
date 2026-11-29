@@ -1,0 +1,256 @@
+// QuestExport: VaM plugin that exports the *resolved* Person appearance (all morphs applied,
+// clothing and mesh hair as currently displayed, skeleton, materials and textures) to a
+// QSX file for the Quest Sandbox ModelConverter. Runs entirely inside the user's own VaM,
+// writes only under Saves/QuestExport/, sends nothing over the network.
+//
+// Usage: add to a Person atom (Plugins tab > Add plugin > QuestExport.cs). Reset the pose
+// (Control tab > Reset pose) so bones are in the bind pose, then press "Export character".
+// "Export base mesh" additionally writes the neutral (unmorphed) base mesh used by the
+// converter's offline VAP/VMB morph application.
+//
+// VaM plugins cannot use System.IO or reflection; only Unity APIs, VaM types and
+// FileManagerSecure are used. VaM-specific members used here: MVRScript, Atom,
+// SuperController, FileManagerSecure, DAZMesh (materials, baseMesh, morphedBaseMesh,
+// uvMappedMesh, morphedUVMappedMesh) and DAZBone. If a VaM update renames one of them the
+// plugin fails to compile; the VaM error log names the member to adjust in VaMAccess below.
+using System;
+using System.Collections.Generic;
+using System.Text;
+using MVR.FileManagementSecure;
+using SimpleJSON;
+using UnityEngine;
+
+namespace QuestSandbox
+{
+    public class QuestExport : MVRScript
+    {
+        const string Version = "1.0";
+        const string OutRoot = "Saves/QuestExport";
+        JSONStorableString status;
+        JSONStorableFloat textureSize;
+        JSONStorableBool includeClothing, includeHair;
+
+        public override void Init()
+        {
+            if (containingAtom == null || containingAtom.type != "Person")
+            {
+                SuperController.LogError("QuestExport: add this plugin to a Person atom.");
+                return;
+            }
+            status = new JSONStorableString("status", "Reset the pose, then export.");
+            CreateTextField(status, true);
+            textureSize = new JSONStorableFloat("Max texture size", 4096f, 256f, 8192f, true);
+            CreateSlider(textureSize);
+            includeClothing = new JSONStorableBool("Include clothing", true); CreateToggle(includeClothing);
+            includeHair = new JSONStorableBool("Include mesh hair", true); CreateToggle(includeHair);
+            CreateButton("Export character").button.onClick.AddListener(() => Run(false));
+            CreateButton("Export character + neutral base mesh").button.onClick.AddListener(() => Run(true));
+        }
+
+        void Run(bool withBase)
+        {
+            try
+            {
+                string name = Safe(containingAtom.uid);
+                string folder = OutRoot + "/" + name;
+                FileManagerSecure.CreateDirectory(folder);
+                var doc = Export(withBase);
+                string path = folder + "/" + name + ".qsx.json";
+                FileManagerSecure.WriteAllText(path, doc.ToString());
+                status.val = "Exported " + path + "\n" + doc["notes"].Count + " note(s). Open it in ModelConverter.";
+                SuperController.LogMessage("QuestExport: wrote " + path);
+            }
+            catch (Exception e)
+            {
+                status.val = "Export failed: " + e.Message;
+                SuperController.LogError("QuestExport: " + e);
+            }
+        }
+
+        JSONClass Export(bool withBase)
+        {
+            var doc = new JSONClass();
+            doc["format"] = "qsx"; doc["version"].AsInt = 1; doc["exporter"] = "QuestExport " + Version;
+            doc["atom"] = containingAtom.uid; doc["units"] = "meters"; doc["space"] = "unity-world";
+            var notes = new JSONArray(); doc["notes"] = notes;
+            var textures = new TextureCache((int)textureSize.val);
+
+            // Skeleton (world-space, current pose; expected to be the reset/bind pose).
+            var bones = VaMAccess.Bones(containingAtom);
+            var boneIndex = new Dictionary<Transform, int>();
+            for (int i = 0; i < bones.Count; i++) boneIndex[bones[i]] = i;
+            var jb = new JSONArray();
+            foreach (var b in bones)
+            {
+                var o = new JSONClass();
+                o["name"] = b.name;
+                int parent = -1;
+                for (var p = b.parent; p != null; p = p.parent) if (boneIndex.TryGetValue(p, out parent)) break; else parent = -1;
+                o["parent"].AsInt = parent;
+                o["position"] = Vec(b.position); o["rotation"] = Quat(b.rotation);
+                jb.Add(o);
+            }
+            doc["bones"] = jb;
+            if (bones.Count == 0) notes.Add("No DAZBone components found under the atom.");
+
+            var meshes = new JSONArray(); doc["meshes"] = meshes;
+            var materials = new JSONArray(); doc["materials"] = materials;
+            var materialIds = new Dictionary<Material, int>();
+            foreach (var dm in VaMAccess.Meshes(containingAtom))
+            {
+                string kind = VaMAccess.Kind(dm.Component, containingAtom);
+                if (kind == "clothing" && !includeClothing.val) continue;
+                if (kind == "hair" && !includeHair.val) continue;
+                Mesh render = dm.Morphed != null ? dm.Morphed : dm.Rest;
+                if (render == null || render.vertexCount == 0) continue;
+                var m = new JSONClass();
+                m["name"] = dm.Component.name; m["kind"] = kind;
+                Matrix4x4 toWorld = dm.Component.transform.localToWorldMatrix;
+                m["vertices"] = Floats(Transform(render.vertices, toWorld));
+                m["uv"] = Floats(render.uv);
+                if (render.normals != null && render.normals.Length == render.vertexCount) m["normals"] = Floats(TransformDir(render.normals, toWorld));
+                var subs = new JSONArray();
+                var mats = VaMAccess.Materials(dm.Component);
+                for (int s = 0; s < render.subMeshCount; s++)
+                {
+                    var tri = render.GetTriangles(s);
+                    if (tri.Length == 0) continue;
+                    var so = new JSONClass();
+                    Material mat = mats != null && s < mats.Length ? mats[s] : null;
+                    so["material"].AsInt = mat != null ? MaterialId(mat, materials, materialIds, textures, notes) : -1;
+                    so["triangles"] = Ints(tri);
+                    subs.Add(so);
+                }
+                m["submeshes"] = subs;
+                if (kind == "body")
+                {
+                    // Welded base vertices (morph-delta index space), morphed and optionally neutral.
+                    if (dm.MorphedBase != null) m["base_vertices_morphed"] = Floats(dm.MorphedBase.vertices);
+                    if (withBase && dm.BaseMesh != null) m["base_vertices_neutral"] = Floats(dm.BaseMesh.vertices);
+                    if (withBase && dm.Rest != null) m["uv_vertices_neutral"] = Floats(dm.Rest.vertices);
+                    m["to_world"] = Mat(toWorld);
+                }
+                meshes.Add(m);
+            }
+            notes.Add("Strand (simulated) hair is not exported as geometry; mesh hair items are.");
+            notes.Add("Skin weights are regenerated by the converter (bone-heat); DAZ TriAx weights are not exposed to plugins.");
+            return doc;
+        }
+
+        int MaterialId(Material mat, JSONArray materials, Dictionary<Material, int> ids, TextureCache tex, JSONArray notes)
+        {
+            int id;
+            if (ids.TryGetValue(mat, out id)) return id;
+            var o = new JSONClass();
+            o["name"] = mat.name; o["shader"] = mat.shader != null ? mat.shader.name : "";
+            var t = new JSONClass();
+            foreach (var slot in new[] { "_MainTex:diffuse", "_BumpMap:normal", "_SpecTex:specular", "_GlossTex:gloss", "_AlphaTex:alpha", "_DecalTex:decal" })
+            {
+                var parts = slot.Split(':');
+                if (!mat.HasProperty(parts[0])) continue;
+                var texture = mat.GetTexture(parts[0]);
+                if (texture == null) continue;
+                string png = tex.Encode(texture, parts[1] == "normal");
+                if (png != null) t[parts[1]] = png; else notes.Add("Texture " + parts[0] + " on " + mat.name + " could not be captured.");
+            }
+            o["textures_png_base64"] = t;
+            if (mat.HasProperty("_Color")) o["color"] = Color(mat.GetColor("_Color"));
+            if (mat.HasProperty("_SpecColor")) o["specular_color"] = Color(mat.GetColor("_SpecColor"));
+            if (mat.HasProperty("_Shininess")) o["gloss"].AsFloat = mat.GetFloat("_Shininess");
+            if (mat.HasProperty("_GlossOffset")) o["gloss_offset"].AsFloat = mat.GetFloat("_GlossOffset");
+            if (mat.HasProperty("_AlphaAdjust")) o["alpha_adjust"].AsFloat = mat.GetFloat("_AlphaAdjust");
+            o["render_queue"].AsInt = mat.renderQueue;
+            id = materials.Count; materials.Add(o); ids[mat] = id;
+            return id;
+        }
+
+        static string Safe(string s)
+        {
+            var sb = new StringBuilder();
+            foreach (char c in s) sb.Append(char.IsLetterOrDigit(c) || c == '-' || c == '_' ? c : '_');
+            return sb.Length > 0 ? sb.ToString() : "Person";
+        }
+        static Vector3[] Transform(Vector3[] v, Matrix4x4 m) { var r = new Vector3[v.Length]; for (int i = 0; i < v.Length; i++) r[i] = m.MultiplyPoint3x4(v[i]); return r; }
+        static Vector3[] TransformDir(Vector3[] v, Matrix4x4 m) { var r = new Vector3[v.Length]; for (int i = 0; i < v.Length; i++) r[i] = m.MultiplyVector(v[i]).normalized; return r; }
+        static JSONArray Vec(Vector3 v) { var a = new JSONArray(); a.Add(new JSONData(v.x)); a.Add(new JSONData(v.y)); a.Add(new JSONData(v.z)); return a; }
+        static JSONArray Quat(Quaternion q) { var a = new JSONArray(); a.Add(new JSONData(q.x)); a.Add(new JSONData(q.y)); a.Add(new JSONData(q.z)); a.Add(new JSONData(q.w)); return a; }
+        static JSONArray Color(Color c) { var a = new JSONArray(); a.Add(new JSONData(c.r)); a.Add(new JSONData(c.g)); a.Add(new JSONData(c.b)); a.Add(new JSONData(c.a)); return a; }
+        static JSONArray Mat(Matrix4x4 m) { var a = new JSONArray(); for (int i = 0; i < 16; i++) a.Add(new JSONData(m[i])); return a; }
+        static string Floats(Vector3[] v) { var f = new float[v.Length * 3]; for (int i = 0; i < v.Length; i++) { f[i * 3] = v[i].x; f[i * 3 + 1] = v[i].y; f[i * 3 + 2] = v[i].z; } return B64(f); }
+        static string Floats(Vector2[] v) { var f = new float[v.Length * 2]; for (int i = 0; i < v.Length; i++) { f[i * 2] = v[i].x; f[i * 2 + 1] = v[i].y; } return B64(f); }
+        static string B64(float[] f) { var b = new byte[f.Length * 4]; Buffer.BlockCopy(f, 0, b, 0, b.Length); return Convert.ToBase64String(b); }
+        static string Ints(int[] v) { var b = new byte[v.Length * 4]; Buffer.BlockCopy(v, 0, b, 0, b.Length); return Convert.ToBase64String(b); }
+    }
+
+    // Captures any texture (readable or not) by blitting it to a RenderTexture.
+    class TextureCache
+    {
+        readonly Dictionary<Texture, string> cache = new Dictionary<Texture, string>();
+        readonly int maxSize;
+        public TextureCache(int maxSize) { this.maxSize = Mathf.Max(64, maxSize); }
+        public string Encode(Texture source, bool linear)
+        {
+            string done;
+            if (cache.TryGetValue(source, out done)) return done;
+            int w = source.width, h = source.height;
+            float scale = Mathf.Min(1f, (float)maxSize / Mathf.Max(w, h));
+            w = Mathf.Max(1, (int)(w * scale)); h = Mathf.Max(1, (int)(h * scale));
+            var rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32, linear ? RenderTextureReadWrite.Linear : RenderTextureReadWrite.sRGB);
+            var previous = RenderTexture.active;
+            try
+            {
+                Graphics.Blit(source, rt);
+                RenderTexture.active = rt;
+                var tex = new Texture2D(w, h, TextureFormat.RGBA32, false, linear);
+                tex.ReadPixels(new Rect(0, 0, w, h), 0, 0);
+                tex.Apply();
+                done = Convert.ToBase64String(tex.EncodeToPNG());
+                UnityEngine.Object.Destroy(tex);
+            }
+            catch (Exception) { done = null; }
+            finally { RenderTexture.active = previous; RenderTexture.ReleaseTemporary(rt); }
+            cache[source] = done;
+            return done;
+        }
+    }
+
+    // All VaM-type access is isolated here.
+    struct DazMeshInfo { public Component Component; public Mesh Rest, Morphed, BaseMesh, MorphedBase; }
+
+    static class VaMAccess
+    {
+        public static List<Transform> Bones(Atom atom)
+        {
+            var list = new List<Transform>();
+            foreach (var b in atom.GetComponentsInChildren<DAZBone>(true)) list.Add(b.transform);
+            return list;
+        }
+
+        public static List<DazMeshInfo> Meshes(Atom atom)
+        {
+            var list = new List<DazMeshInfo>();
+            foreach (var m in atom.GetComponentsInChildren<DAZMesh>(false))
+            {
+                if (!m.isActiveAndEnabled) continue;
+                list.Add(new DazMeshInfo { Component = m, Rest = m.uvMappedMesh, Morphed = m.morphedUVMappedMesh, BaseMesh = m.baseMesh, MorphedBase = m.morphedBaseMesh });
+            }
+            return list;
+        }
+
+        public static Material[] Materials(Component c)
+        {
+            var m = c as DAZMesh;
+            return m != null ? m.materials : null;
+        }
+
+        public static string Kind(Component c, Atom atom)
+        {
+            string path = "";
+            for (var t = c.transform; t != null && t != atom.transform; t = t.parent) path = t.name.ToLowerInvariant() + "/" + path;
+            if (path.Contains("hair")) return "hair";
+            if (path.Contains("cloth")) return "clothing";
+            if (path.Contains("eyelash") || path.Contains("lashes")) return "lashes";
+            return "body";
+        }
+    }
+}

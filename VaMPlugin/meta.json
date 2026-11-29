@@ -1,0 +1,21 @@
+{
+   "licenseType" : "CC BY",
+   "creatorName" : "QuestSandbox",
+   "packageName" : "QuestExport",
+   "standardReferences" : "",
+   "scriptReferences" : "",
+   "description" : "Exports the resolved Person appearance (morphs applied, clothing, mesh hair, skeleton, materials, textures) to a local .qsx.json file for the Quest Sandbox ModelConverter. Writes only under Saves/QuestExport. No network access.",
+   "credits" : "",
+   "instructions" : "Add Custom/Scripts/QuestSandbox/QuestExport.cs to a Person atom, reset the pose, press Export character.",
+   "promotionalLink" : "",
+   "programVersion" : "1.20",
+   "contentList" : [
+      "Custom/Scripts/QuestSandbox/QuestExport.cs"
+   ],
+   "dependencies" : {},
+   "customOptions" : {
+      "preloadMorphs" : "false"
+   },
+   "hadReferenceIssues" : "false",
+   "referenceIssues" : []
+}

@@ -6,15 +6,30 @@ HERE = pathlib.Path(getattr(sys, '_MEIPASS', pathlib.Path(__file__).resolve().pa
 sys.path.insert(0, str(HERE))
 import convert  # noqa: E402
 
+try:  # optional drag-and-drop (bundled in the Windows EXE)
+    from tkinterdnd2 import TkinterDnD
+    BaseTk, DND = TkinterDnD.Tk, True
+except Exception:
+    BaseTk, DND = tk.Tk, False
 
-class App(tk.Tk):
+
+class App(BaseTk):
     def __init__(self):
         super().__init__()
-        self.title(f'Quest Sandbox | Model Converter {convert.VERSION}'); self.geometry('900x640'); self.minsize(720, 520)
+        self.title(f'Quest Sandbox | Model Converter {convert.VERSION}'); self.geometry('1180x780'); self.minsize(900, 620)
         self.src = tk.StringVar(); self.dst = tk.StringVar(); self.blender = tk.StringVar(value=convert.find_blender() or '')
         self.max_texture = tk.StringVar(value='0'); self.decimate = tk.DoubleVar(value=1.0); self.animations = tk.BooleanVar(value=True)
         self.q = queue.Queue(); self.running = False; self.buttons = []
-        frame = ttk.Frame(self, padding=18); frame.pack(fill='both', expand=True); frame.columnconfigure(1, weight=1)
+        tabs = ttk.Notebook(self); tabs.pack(fill='both', expand=True)
+        try:
+            import vam_gui
+            self.vam_tab = vam_gui.VaMTab(tabs, dnd=DND)
+            tabs.add(self.vam_tab, text='VaM character')
+        except Exception as e:  # keep the general converter usable if numpy/Pillow are missing
+            err = ttk.Frame(tabs, padding=18); ttk.Label(err, text=f'VaM character tools unavailable: {e}').pack()
+            tabs.add(err, text='VaM character')
+        frame = ttk.Frame(tabs, padding=18); frame.columnconfigure(1, weight=1)
+        tabs.add(frame, text='Exported mesh / GLB tools')
         ttk.Label(frame, text='Local model converter', font=('Segoe UI', 19, 'bold')).grid(row=0, columnspan=3, sticky='w', pady=(0, 6))
         ttk.Label(frame, text='Convert authorized exported meshes (FBX/OBJ/glTF/GLB) into a self-contained Quest GLB, validate GLBs,\n'
                               'inspect VAR packages and resolve their dependencies. VAR appearance presets alone are not meshes.').grid(row=1, columnspan=3, sticky='w', pady=(0, 14))

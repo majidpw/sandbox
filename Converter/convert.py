@@ -13,7 +13,7 @@ sys.path.insert(0, str(HERE))
 from glbcheck import check, LIMIT  # noqa: E402
 
 P = pathlib.Path
-VERSION = '0.5.0'
+VERSION = '0.6.0'
 MESH_INPUTS = ('.obj', '.fbx', '.gltf', '.glb')
 VAR_NAME = re.compile(r'^(?P<creator>[^.\\/]+)\.(?P<package>[^.\\/]+)\.(?P<version>\d+|latest|min\d+)$', re.I)
 
@@ -192,6 +192,19 @@ def build_parser():
     d.add_argument('var', type=P); d.add_argument('member'); d.add_argument('output', type=P)
     e = s.add_parser('resolve', help='Resolve VAR dependencies against a local folder')
     e.add_argument('var', type=P); e.add_argument('packages_dir', type=P)
+    v = s.add_parser('vam', help='Convert a VaM character (QuestExport .qsx.json, .var, .vap, appearance .json) to a Quest GLB')
+    v.add_argument('input', type=P); v.add_argument('output', type=P)
+    v.add_argument('--vam-root', help='VaM installation folder (AddonPackages, Custom)')
+    v.add_argument('--base', help='Neutral base mesh .qsx.json (required for .var/.vap/.json presets)')
+    v.add_argument('--mode', choices=['quest', 'high'], default='quest')
+    v.add_argument('--texture-size', type=int, default=0, choices=[0, 512, 1024, 2048, 4096])
+    v.add_argument('--weights', choices=['auto', 'blender', 'envelope'], default='auto')
+    v.add_argument('--blender', default=None)
+    v.add_argument('--expression', action='append', default=[], help='VaM url or path of an expression .vmi (repeatable)')
+    v.add_argument('--no-hair-bones', action='store_true'); v.add_argument('--no-clothing-fit', action='store_true')
+    v.add_argument('--no-preview', action='store_true')
+    w = s.add_parser('vam-deps', help='List what a VaM preset/package references and whether it resolves locally')
+    w.add_argument('input', type=P); w.add_argument('--vam-root')
     return p
 
 
@@ -210,6 +223,19 @@ def run(argv):
             result = inspect_var(args.var)
         elif args.cmd == 'resolve':
             result = resolve_dependencies(args.var, args.packages_dir)
+        elif args.cmd == 'vam-deps':
+            from vam import pipeline
+            result = pipeline.inspect_dependencies(args.input, args.vam_root)
+        elif args.cmd == 'vam':
+            from vam import pipeline
+            opts = pipeline.Options(mode=args.mode, texture_size=args.texture_size, vam_root=args.vam_root, base_qsx=args.base, blender=args.blender,
+                                    weights=args.weights, hair_bones=not args.no_hair_bones, fit_clothing=not args.no_clothing_fit,
+                                    expression_morphs=args.expression, previews=not args.no_preview,
+                                    progress=lambda f, m: sys.__stderr__.write(f'[{f:4.0%}] {m}\n') if sys.__stderr__ else None)
+            r = pipeline.convert(args.input, args.output, opts)
+            brief = {k: r.get(k) for k in ('status', 'error', 'output', 'path', 'validation', 'warnings', 'apk_compatibility')}
+            brief['report'] = str(args.output) + '.report.md'
+            return (0 if r.get('status') == 'ok' else 1), json.dumps(brief, indent=2, default=str)
         else:
             result = convert_model(args.source, args.output, args.blender, args.max_texture, args.decimate, not args.no_animations)
         return 0, json.dumps(result, indent=2)

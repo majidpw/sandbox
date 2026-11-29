@@ -10,7 +10,7 @@ public enum Body { Hips, Spine, Chest, Head, LeftUpperArm, LeftForearm, RightUpp
 public sealed class HumanoidMap {
     public const int BodyCount = 12;
     static readonly string[][] Aliases = {
-        new[]{"hips","pelvis","hip","root_pelvis","jhips"},
+        new[]{"hips","hip","pelvis","root_pelvis","jhips"}, // DAZ/VaM: "hip" is the root that carries both pelvis and abdomen
         new[]{"spine","abdomen","spine01","spinelower","abdomenlower","jspine"},
         new[]{"chest","spine1","spine2","spine02","abdomen2","abdomenupper","chestlower","upperchest","jchest"},
         new[]{"head","jhead"},

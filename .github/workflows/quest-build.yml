@@ -74,7 +74,10 @@ jobs:
           docker cp "$id:/opt/unity/Editor/Data/Managed/UnityEngine" unityref/
           docker rm "$id"
       - name: Type-check
-        run: python3 Tools/typecheck/typecheck.py unityref/UnityEngine 2>&1 | tee typecheck.txt; exit ${PIPESTATUS[0]}
+        run: |
+          python3 Tools/typecheck/typecheck.py unityref/UnityEngine 2>&1 | tee typecheck.txt; rc=${PIPESTATUS[0]}
+          echo "--- VaM plugin (C# 6, Unity assemblies + unverified VaM API stubs)" | tee -a typecheck.txt
+          python3 Tools/typecheck/typecheck.py unityref/UnityEngine --vam-plugin 2>&1 | tee -a typecheck.txt; exit $(( rc | ${PIPESTATUS[0]} ))
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -88,7 +91,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install Blender
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq blender python3-numpy
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq blender python3-numpy
+          python3 -m pip install -r Converter/requirements.txt
       - name: Run tests
         run: |
           { python3 --version; blender --version | head -1; } > python-tests-linux.txt

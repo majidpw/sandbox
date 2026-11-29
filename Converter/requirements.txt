@@ -1,0 +1,4 @@
+# Runtime dependencies of the VaM character converter (bundled into ModelConverter.exe).
+numpy==2.1.3
+pillow==11.0.0
+tkinterdnd2==0.4.2

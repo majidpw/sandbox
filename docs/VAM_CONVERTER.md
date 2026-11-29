@@ -1,0 +1,94 @@
+# VaM character to Quest: installation and conversion guide
+
+Convert **authorized, clothed** VaM characters you are licensed to use into GLB models for the Quest Sandbox APK. All processing is local and offline.
+
+## Why a VaM plugin is part of the pipeline
+
+A VAR package or a `.vap` appearance preset does **not** contain a character's geometry:
+
+- It stores morph *values*, references to clothing/hair items and textures, and custom morph deltas (`.vmi`/`.vmb`).
+- The Genesis 2 base mesh, the built-in morphs, the clothing/hair geometry and the skinning live inside VaM itself.
+
+Extracting files from a package is not a character conversion. For the original appearance, the resolved character is exported from your own running VaM by the **QuestExport** plugin, then converted on the PC.
+
+| Path | Input | Fidelity |
+|---|---|---|
+| **A. Plugin export (recommended)** | `Saves/QuestExport/<atom>/<atom>.qsx.json` | Everything VaM displays: all morphs (built-in and custom), body shape and face, skin/eye/lash textures as rendered, clothing and mesh hair as fitted, skeleton |
+| **B. Direct preset (offline)** | `.var`, `.vap`, appearance/scene `.json`, plus a neutral base export (once) | Custom `.vmi`/`.vmb` morphs and preset textures resolved from your VaM folder and applied to the base mesh. Built-in morphs, clothing and hair geometry are reported as unresolved |
+
+## 1. Install
+
+1. Download the artifacts **ModelConverter**, **VaM-Export-Plugin** and **ModelTransfer** from the GitHub Actions run.
+2. Copy `QuestSandbox.QuestExport.1.var` into `VaM\AddonPackages\`. Alternatively, copy `QuestExport.cs` to `VaM\Custom\Scripts\QuestSandbox\`.
+3. Optional but recommended: install **Blender 4.x or newer**. It generates better skin weights (bone-heat); without it the converter uses bone-envelope weights.
+4. Run `ModelConverter.exe`. numpy, Pillow and drag-and-drop support are bundled.
+
+## 2. Export from VaM (path A)
+
+1. Load your character (a scene or appearance preset) with its clothing and hair.
+2. Select the Person atom, then go to **Control** → **Reset pose** (the export expects the bind pose).
+3. Go to **Plugins** → **Add plugin** → `QuestSandbox/QuestExport.cs` (or pick it from the package).
+4. In the plugin UI, set the maximum texture size and the clothing/hair toggles, then press:
+   - **Export character**, to convert this character; or
+   - **Export character + neutral base mesh**, which also writes the unmorphed base for path B (do this once per base character type).
+5. The file is written to `VaM\Saves\QuestExport\<atom>\<atom>.qsx.json`.
+
+**If the plugin fails to compile in your VaM version**, the VaM error log names the member.
+
+- All VaM-specific calls are in the `VaMAccess` class and a handful of `MVRScript` UI calls.
+- They were type-checked offline against stubs only (see the fidelity report). Real VaM runs are still unverified.
+
+## 3. Convert (Windows GUI)
+
+1. Open the **VaM character** tab and drag in the `.qsx.json`, `.var`, `.vap` or `.json` file, or use **Browse**.
+2. Set the **VaM folder** (the one containing `AddonPackages` and `Custom`). It is remembered.
+3. For path B, set **Neutral base mesh** to a `+ neutral base mesh` export.
+4. **Check dependencies** lists every morph, texture, clothing and hair reference:
+   - **resolved**, **missing**, **built-in** (needs path A), or **not run** for plugins (scripts are never executed).
+5. Choose a quality mode and options:
+   - **Quest-optimized**: textures at most 2048 px for the body and 1024 px for others; at most 16 expression blend shapes.
+   - **High fidelity**: textures at most 4096 / 2048 px; at most 64 blend shapes.
+   - **Texture size**: an explicit cap that overrides the mode default.
+   - **Hair spring bones**: generates `hair_auto_*` chains so the APK's secondary motion moves mesh hair.
+   - **Fit clothing to body**: pushes clothing vertices that sit inside the body back out.
+   - **Expression morphs**: `.vmi` files (VaM URLs or file paths) baked as blend shapes, e.g. smile or blink morphs from your packages.
+6. Press **Convert**. The progress bar runs through each stage.
+7. When it finishes:
+   - the source and converted previews appear side by side;
+   - the detailed report is shown, and saved next to the GLB as `.report.md` / `.report.json` along with `.preview.png`.
+8. To install on the headset, connect the Quest by USB and press **Send to Quest (USB)**. Then, in the app: **Refresh** → **Load GLB**.
+
+CLI equivalent (from `ModelConverterCLI.exe`):
+
+```bash
+ModelConverterCLI.exe vam "D:\VaM\Saves\QuestExport\Person\Person.qsx.json" Person.glb --vam-root "D:\VaM" --mode quest --expression "Creator.Pkg.1:/Custom/Atom/Person/Morphs/female/Creator/Smile.vmi"
+```
+
+```bash
+ModelConverterCLI.exe vam "D:\VaM\AddonPackages\Creator.Look.3.var" Look.glb --vam-root "D:\VaM" --base Person_base.qsx.json
+```
+
+```bash
+ModelConverterCLI.exe vam-deps "D:\VaM\AddonPackages\Creator.Look.3.var" --vam-root "D:\VaM"
+```
+
+## 4. In the Quest Sandbox APK
+
+| Feature | How the converted model supports it |
+|---|---|
+| Physics, ragdoll, pose, IK | DAZ bone names map to the APK's 12 core bodies (hip, abdomen, chest, head, lShldr/lForeArm, lThigh/lShin and the right-side equivalents). Colliders are fitted from the skin. The importer maps DAZ `hip` first |
+| Hand interaction | Through those capsules in POSE, ACTIVE and RAGDOLL modes |
+| Head and gaze | `head`, `neck`, `lEye`/`rEye` bones (head plus eyes) |
+| Facial expressions | Blend shapes. In the app: **Next morph** / **Morph +25%** |
+| Hair and clothing motion | Bone chains named hair, skirt and similar, including the generated `hair_auto_*` chains |
+| Passthrough | Independent of the model |
+
+Large characters can exceed the APK's 300k-triangle physics budget. In that case the model loads as a static display; the report warns about this.
+
+## 5. Limits (also listed per conversion in the report)
+
+- **Skin weights:** DAZ TriAx weights are not exposed to plugins, so weights are regenerated. Bends at the shoulders, hips and fingers can differ from VaM.
+- **Hair:** VaM's simulated strand hair is not exported as geometry. Only mesh hair items are converted.
+- **Shaders:** VaM skin shading (subsurface scattering, specular and gloss maps, detail maps) is approximated with glTF metallic-roughness on the Quest.
+- **Physics:** cloth and soft-body simulation and VaM physics settings are not converted. The APK uses its own bone-level motion.
+- **Path B:** built-in morphs, morph formulas that move joints (approximated), and clothing/hair geometry need path A.
