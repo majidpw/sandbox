@@ -118,7 +118,7 @@ public class SandboxEditModeTests {
 
     [Test] public void QuestProjectConfigurationIsValid() {
         if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.Android) Assert.Ignore("Run with -buildTarget Android to validate XR configuration.");
-        QuestSetup.Configure();
+        QuestSetup.Configure(applyDefines: false);
         var problems = QuestSetup.Validate();
         Assert.IsEmpty(problems, string.Join("; ", problems));
     }

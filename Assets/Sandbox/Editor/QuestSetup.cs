@@ -36,11 +36,11 @@ public static class QuestSetup {
     [MenuItem("Quest Sandbox/Configure Project for Quest")]
     public static void ConfigureMenu() { foreach (var line in Configure()) Debug.Log(line); }
 
-    public static List<string> Configure() {
+    public static List<string> Configure(bool applyDefines = true) {
         var log = new List<string>();
         if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.Android)
             log.Add("Switch build target to Android: " + EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.Android, BuildTarget.Android));
-        ConfigurePlayer(log);
+        ConfigurePlayer(log, applyDefines);
         ConfigureLoader(log);
         ConfigureOpenXR(log);
         ConfigureShaders(log);
@@ -48,7 +48,7 @@ public static class QuestSetup {
         return log;
     }
 
-    static void ConfigurePlayer(List<string> log) {
+    static void ConfigurePlayer(List<string> log, bool applyDefines) {
         var android = NamedBuildTarget.Android;
         PlayerSettings.companyName = "Local Sandbox";
         PlayerSettings.productName = "Quest Character Sandbox";
@@ -68,7 +68,8 @@ public static class QuestSetup {
         EditorUserBuildSettings.buildAppBundle = false;
         var defines = PlayerSettings.GetScriptingDefineSymbols(android).Split(';').Where(s => s.Length > 0).ToList();
         foreach (var d in Defines.Split(';')) if (!defines.Contains(d)) defines.Add(d);
-        PlayerSettings.SetScriptingDefineSymbols(android, string.Join(";", defines));
+        // Changing defines schedules a script recompile; tests skip it to avoid a domain reload mid-run.
+        if (applyDefines) PlayerSettings.SetScriptingDefineSymbols(android, string.Join(";", defines));
         // OpenXR requires the Input System backend; "Both" keeps UnityEngine.XR.InputDevices working too.
         var playerSettings = Unsupported.GetSerializedAssetInterfaceSingleton("PlayerSettings");
         if (playerSettings != null) {
@@ -125,7 +126,7 @@ public static class QuestSetup {
 
     static void ConfigureShaders(List<string> log) {
         // Runtime glTF import on the Built-in pipeline needs glTFast shaders in the player.
-        var asset = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>("ProjectSettings/GraphicsSettings.asset");
+        var asset = GraphicsSettings.GetGraphicsSettings();
         if (asset == null) { log.Add("GraphicsSettings asset not found; glTF shaders not added."); return; }
         var so = new SerializedObject(asset);
         var list = so.FindProperty("m_AlwaysIncludedShaders");
