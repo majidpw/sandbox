@@ -30,7 +30,9 @@ public static class QuestSetup {
         "OculusTouchControllerProfile" // com.unity.xr.openxr  - Oculus Touch Controller Profile
     };
     static readonly string[] OptionalFeatures = { "MetaQuestTouchPlusControllerProfile", "HandInteractionProfile" };
-    static readonly string[] GltfShaders = { "glTF/PbrMetallicRoughness", "glTF/PbrSpecularGlossiness", "glTF/Unlit" };
+    // Specular-glossiness is a deprecated glTF extension; converter and samples use metallic-roughness.
+    static readonly string[] GltfShaders = { "glTF/PbrMetallicRoughness", "glTF/Unlit" };
+    static readonly string[] DroppedShaders = { "glTF/PbrSpecularGlossiness" };
     public const string Defines = "GLTFAST_KEEP_MESH_DATA;GLTFAST_SAFE";
 
     [MenuItem("Quest Sandbox/Configure Project for Quest")]
@@ -139,8 +141,16 @@ public static class QuestSetup {
             list.InsertArrayElementAtIndex(list.arraySize);
             list.GetArrayElementAtIndex(list.arraySize - 1).objectReferenceValue = shader;
         }
+        for (int i = list.arraySize - 1; i >= 0; i--)
+            if (list.GetArrayElementAtIndex(i).objectReferenceValue is Shader s && DroppedShaders.Contains(s.name)) list.DeleteArrayElementAtIndex(i);
+        // The scene uses no fog and no lightmaps: strip those variants (Always-Included shaders otherwise
+        // compile every combination; the first CI build spent most of its time on glTF variants).
+        void Set(string name, int value) { var p = so.FindProperty(name); if (p != null) p.intValue = value; }
+        Set("m_LightmapStripping", 1); Set("m_FogStripping", 1);
+        foreach (var keep in new[] { "m_LightmapKeepPlain", "m_LightmapKeepDirCombined", "m_LightmapKeepDynamicPlain", "m_LightmapKeepDynamicDirCombined",
+                                     "m_LightmapKeepShadowMask", "m_LightmapKeepSubtractive", "m_FogKeepLinear", "m_FogKeepExp", "m_FogKeepExp2" }) Set(keep, 0);
         so.ApplyModifiedPropertiesWithoutUndo();
-        log.Add("Always-included shaders: " + string.Join(", ", GltfShaders));
+        log.Add("Always-included shaders: " + string.Join(", ", GltfShaders) + " (fog/lightmap variants stripped)");
     }
 
     // Read-only validation used by the build and the verification report.

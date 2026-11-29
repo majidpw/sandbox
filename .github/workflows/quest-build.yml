@@ -152,7 +152,7 @@ jobs:
     needs: license
     if: needs.license.outputs.available == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180   # first build without Library cache compiles all shader variants
     steps:
       - uses: actions/checkout@v7
       - uses: jlumbroso/free-disk-space@v1.3.1
