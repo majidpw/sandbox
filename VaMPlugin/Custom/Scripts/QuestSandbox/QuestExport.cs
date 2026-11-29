@@ -10,7 +10,7 @@
 //
 // VaM plugins cannot use System.IO or reflection; only Unity APIs, VaM types and
 // FileManagerSecure are used. VaM-specific members used here: MVRScript, Atom,
-// SuperController, FileManagerSecure, DAZMesh (materials, baseMesh, morphedBaseMesh,
+// SuperController, FileManagerSecure, DAZMesh (materials, baseMesh,
 // uvMappedMesh, morphedUVMappedMesh) and DAZBone. If a VaM update renames one of them the
 // plugin fails to compile; the VaM error log names the member to adjust in VaMAccess below.
 using System;
@@ -130,9 +130,10 @@ namespace QuestSandbox
                 if (kind == "body")
                 {
                     // Welded base vertices (morph-delta index space), morphed and optionally neutral.
-                    if (dm.MorphedBase != null) m["base_vertices_morphed"] = Floats(dm.MorphedBase.vertices);
-                    if (withBase && dm.BaseMesh != null) m["base_vertices_neutral"] = Floats(dm.BaseMesh.vertices);
-                    if (withBase && dm.Rest != null) m["uv_vertices_neutral"] = Floats(dm.Rest.vertices);
+                    // Neutral welded base + neutral render vertices: the converter maps render vertices to
+                    // morph-delta (base) indices from these (VaM 1.22 has no morphedBaseMesh). Always exported.
+                    if (dm.BaseMesh != null) m["base_vertices_neutral"] = Floats(dm.BaseMesh.vertices);
+                    if (dm.Rest != null) m["uv_vertices_neutral"] = Floats(dm.Rest.vertices);
                     m["to_world"] = Mat(toWorld);
                 }
                 meshes.Add(m);
@@ -301,7 +302,7 @@ namespace QuestSandbox
     }
 
     // All VaM-type access is isolated here.
-    struct DazMeshInfo { public Component Component; public Mesh Rest, Morphed, BaseMesh, MorphedBase; }
+    struct DazMeshInfo { public Component Component; public Mesh Rest, Morphed, BaseMesh; }
 
     static class VaMAccess
     {
@@ -318,7 +319,7 @@ namespace QuestSandbox
             foreach (var m in atom.GetComponentsInChildren<DAZMesh>(false))
             {
                 if (!m.isActiveAndEnabled) continue;
-                list.Add(new DazMeshInfo { Component = m, Rest = m.uvMappedMesh, Morphed = m.morphedUVMappedMesh, BaseMesh = m.baseMesh, MorphedBase = m.morphedBaseMesh });
+                list.Add(new DazMeshInfo { Component = m, Rest = m.uvMappedMesh, Morphed = m.morphedUVMappedMesh, BaseMesh = m.baseMesh });
             }
             return list;
         }

@@ -19,6 +19,34 @@ class ResolveError(Exception):
     pass
 
 
+DOWNLOAD_SUFFIX = re.compile(r'\s*\(\d+\)$')   # "pkg.5(1).var" / "pkg.5 (2).var" from browsers
+
+
+def parse_var_name(path):
+    """(creator, package, version) from a .var file name, tolerating browser suffixes like '(1)';
+    falls back to meta.json creatorName/packageName. Returns None if it cannot be determined."""
+    p = pathlib.Path(path)
+    stem = DOWNLOAD_SUFFIX.sub('', p.stem)
+    m = VAR_RE.match(stem)
+    if m:
+        return m.group('creator'), m.group('package'), int(m.group('version'))
+    try:
+        import json
+        with zipfile.ZipFile(p) as z:
+            meta = json.loads(z.read('meta.json').decode('utf-8-sig'))
+        v = re.search(r'(\d+)$', stem)
+        if meta.get('creatorName') and meta.get('packageName') and v:
+            return meta['creatorName'], meta['packageName'], int(v.group(1))
+    except Exception:
+        pass
+    return None
+
+
+def canonical_var_name(path):
+    n = parse_var_name(path)
+    return f'{n[0]}.{n[1]}.{n[2]}.var' if n else None
+
+
 @dataclass
 class Package:
     creator: str
@@ -89,10 +117,10 @@ class VaMFileSystem:
                     self.add_package(f)
 
     def add_package(self, path):
-        m = VAR_RE.match(pathlib.Path(path).stem)
-        if not m:
+        n = parse_var_name(path)
+        if not n:
             return None
-        pkg = Package(m.group('creator'), m.group('package'), int(m.group('version')), pathlib.Path(path))
+        pkg = Package(n[0], n[1], n[2], pathlib.Path(path))
         self.packages.setdefault((pkg.creator.lower(), pkg.name.lower()), {})[pkg.version] = pkg
         return pkg
 

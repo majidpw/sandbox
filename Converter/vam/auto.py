@@ -82,9 +82,19 @@ def export_with_vam(var_path, vam_root, preset=None, with_base=True, max_texture
     say = progress or (lambda f, m: None)
     exe = find_vam_exe(root) if launcher is None else None
     install(root, log=lambda m: say(0.1, m))
-    pkg = var_path.stem
-    if not (root / 'AddonPackages' / var_path.name).is_file() and var_path.parent.resolve() != (root / 'AddonPackages').resolve():
-        shutil.copyfile(var_path, root / 'AddonPackages' / var_path.name)
+    from .vamfs import canonical_var_name
+    canonical = canonical_var_name(var_path)
+    if not canonical:
+        raise AutoExportError(f'{var_path.name}: not a VaM package name (expected Creator.Package.Version.var).')
+    pkg = canonical[:-4]
+    target = root / 'AddonPackages' / canonical
+    if var_path.parent.resolve() == (root / 'AddonPackages').resolve() and var_path.name != canonical:
+        # VaM ignores browser-renamed files like "x.y.5(1).var": rename in place (or drop the duplicate copy).
+        if not target.exists():
+            var_path.rename(target); say(0.12, f'Renamed {var_path.name} -> {canonical} (VaM needs Creator.Package.Version.var)')
+        var_path = target
+    elif not target.is_file():
+        shutil.copyfile(var_path, target); say(0.12, f'Copied look into AddonPackages as {canonical}')
     chosen, scene, presets = choose_content(var_path)
     if preset:
         chosen = preset

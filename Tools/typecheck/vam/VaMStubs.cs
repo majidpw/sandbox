@@ -34,4 +34,4 @@ public class MVRScript : MonoBehaviour {
   public UIDynamic CreateSlider(JSONStorableFloat s, bool rightSide = false) { return null; }
   public UIDynamic CreateToggle(JSONStorableBool s, bool rightSide = false) { return null; } }
 public class DAZBone : MonoBehaviour { }
-public class DAZMesh : MonoBehaviour { public Material[] materials; public Mesh baseMesh, morphedBaseMesh, uvMappedMesh, morphedUVMappedMesh; }
+public class DAZMesh : MonoBehaviour { public Material[] materials; public Mesh baseMesh, uvMappedMesh, morphedUVMappedMesh; }  // confirmed by VaM 1.22 compiler output (no morphedBaseMesh)

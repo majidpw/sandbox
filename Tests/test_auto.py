@@ -108,6 +108,15 @@ class AutoModeTest(unittest.TestCase):
         self.assertTrue(any((self.root / p).is_file() for p in auto.SESSION_DEFAULTS))
         self.assertIn('Automatic mode', pathlib.Path(r['output'] + '.report.md').read_text())
 
+    def test_browser_renamed_var_is_fixed(self):
+        bad = self.root / 'AddonPackages' / 'QuestSandbox.SampleCharacter.1(1).var'
+        bad.write_bytes(self.var.read_bytes())
+        opts = pipeline.Options(vam_root=str(self.root), weights='envelope', previews=False)
+        r = pipeline.auto_convert(bad, self.root / 'out' / 'R.glb', opts, download_dependencies=False, launcher=self.launcher('ok'))
+        self.assertEqual(r['status'], 'ok', r.get('error'))
+        self.assertFalse(bad.exists()); self.assertTrue((self.root / 'AddonPackages' / 'QuestSandbox.SampleCharacter.1.var').is_file())
+        self.assertTrue(r['auto']['vam_export']['request']['preset'].startswith('QuestSandbox.SampleCharacter.1:/'))
+
     def test_worker_error_is_reported(self):
         opts = pipeline.Options(vam_root=str(self.root), previews=False)
         r = pipeline.auto_convert(self.var, self.root / 'out' / 'E.glb', opts, download_dependencies=False, launcher=self.launcher('error'))

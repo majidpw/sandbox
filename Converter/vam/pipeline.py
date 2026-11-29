@@ -442,11 +442,14 @@ def _convert(path, out, opts, log, report):
         if base_local is None or body.to_world is None:
             report['warnings'].append('Expression morphs need base vertices in the export; skipped.')
         else:
-            Minv = np.linalg.inv(body.to_world)
-            # current world -> original world (undo normalization) -> mesh local
-            orig_world = (body.vertices - t) @ R
-            render_local = (np.c_[orig_world, np.ones(len(orig_world))] @ Minv.T)[:, :3]
-            mapping, coverage = map_render_to_base(render_local, base_local, tol=1e-3)
+            if body.base_neutral is not None and body.uv_neutral is not None:
+                # Render<->base correspondence from the neutral meshes (topology is morph-independent).
+                mapping, coverage = map_render_to_base(body.uv_neutral, body.base_neutral)
+            else:
+                Minv = np.linalg.inv(body.to_world)
+                orig_world = (body.vertices - t) @ R   # undo normalization -> original world -> mesh local
+                render_local = (np.c_[orig_world, np.ones(len(orig_world))] @ Minv.T)[:, :3]
+                mapping, coverage = map_render_to_base(render_local, base_local, tol=1e-3)
             if fs is None:
                 fs = VaMFileSystem(opts.vam_root) if opts.vam_root else VaMFileSystem(None)
             for ref in opts.expression_morphs:
