@@ -22,13 +22,23 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
+          cache: pip
+          cache-dependency-path: Converter/requirements-build.txt
+
+      # Blender is ~365 MB; keep the installed folder between runs instead of reinstalling each time.
+      - name: Restore Blender
+        id: blender-cache
+        uses: actions/cache@v6
+        with:
+          path: C:\Program Files\Blender Foundation
+          key: blender-win-v1
 
       - name: Install Blender (for real conversion tests)
         id: blender
         continue-on-error: true
         shell: pwsh
         run: |
-          choco install blender --no-progress -y
+          if ('${{ steps.blender-cache.outputs.cache-hit }}' -ne 'true') { choco install blender --no-progress -y }
           $exe = Get-ChildItem "$env:ProgramFiles\Blender Foundation" -Recurse -Filter blender.exe -ErrorAction SilentlyContinue | Select-Object -First 1
           if (!$exe) { throw 'blender.exe not found after install' }
           "BLENDER=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
