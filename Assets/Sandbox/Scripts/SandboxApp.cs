@@ -5,6 +5,7 @@ using UnityEngine.XR;
 using UnityEngine.XR.ARFoundation;
 using Unity.XR.CoreUtils;
 using TrackedPoseDriver = UnityEngine.InputSystem.XR.TrackedPoseDriver;
+using CommonUsages = UnityEngine.XR.CommonUsages; // InputSystem also defines CommonUsages
 namespace QuestSandbox {
 public sealed class SandboxApp:MonoBehaviour {
     enum Page{Main,Character,Physics}

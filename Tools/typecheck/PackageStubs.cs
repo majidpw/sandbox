@@ -18,6 +18,7 @@ namespace UnityEngine.InputSystem {
  public enum InputActionType { Value, Button, PassThrough }
  public sealed class InputAction { public InputAction(string name = null, InputActionType type = default, string binding = null, string interactions = null, string processors = null, string expectedControlType = null){} }
  public struct InputActionProperty { public InputActionProperty(InputAction action){} }
+ public static class CommonUsages { }  // exists in Input System; catches ambiguity with UnityEngine.XR.CommonUsages
 }
 namespace UnityEngine.InputSystem.XR {
  public class TrackedPoseDriver : MonoBehaviour {
