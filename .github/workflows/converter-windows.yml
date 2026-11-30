@@ -1,0 +1,157 @@
+# Windows pipeline for the desktop tools: runs the Python test suite (with real Blender
+# conversions when Blender installs), packages ModelConverter.exe (incl. the VaM character converter)
+# and ModelTransfer.exe, converts the sample character with the packaged EXE and publishes the
+# VaM export plugin. Needs no Unity license.
+name: Converter (Windows)
+
+on:
+  workflow_call:      # called by quest-build.yml on every push
+  workflow_dispatch:  # or run on its own from the Actions tab
+
+permissions:
+  contents: read
+
+jobs:
+  windows-tools:
+    name: Windows converter + transfer EXEs
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: Converter/requirements-build.txt
+
+      # Blender is ~365 MB; keep the installed folder between runs instead of reinstalling each time.
+      - name: Restore Blender
+        id: blender-cache
+        uses: actions/cache@v6
+        with:
+          path: C:\Program Files\Blender Foundation
+          key: blender-win-v1
+
+      - name: Install Blender (for real conversion tests)
+        id: blender
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          if ('${{ steps.blender-cache.outputs.cache-hit }}' -ne 'true') { choco install blender --no-progress -y }
+          $exe = Get-ChildItem "$env:ProgramFiles\Blender Foundation" -Recurse -Filter blender.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (!$exe) { throw 'blender.exe not found after install' }
+          "BLENDER=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          & $exe.FullName --version | Select-Object -First 1 | Tee-Object -FilePath blender-version.txt
+
+      - name: Install converter dependencies
+        shell: pwsh
+        run: python -m pip install -r Converter/requirements-build.txt   # exact versions verified with PyInstaller
+
+      - name: Python tests
+        shell: pwsh
+        run: |
+          python --version | Tee-Object -FilePath python-tests.txt
+          python -m unittest discover -s Tests -v 2>&1 | Tee-Object -FilePath python-tests.txt -Append
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Build EXEs (PyInstaller)
+        shell: pwsh
+        working-directory: Converter
+        run: |
+          # --add-data is resolved relative to --specpath, so pass absolute source paths.
+          python ..\Tools\package_vam_plugin.py ..\build | Out-Null      # bundled so automatic mode can install it
+          # MediaPipe face/pose models for the AI creator's face and body fitting (Apache-2.0, bundled so no download at runtime).
+          New-Item -ItemType Directory -Force models | Out-Null
+          foreach ($m in @('face_landmarker/face_landmarker/float16/1/face_landmarker.task', 'pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task')) {
+            Invoke-WebRequest -Uri ('https://storage.googleapis.com/mediapipe-models/' + $m) -OutFile ('models\' + (Split-Path $m -Leaf))
+          }
+          $d4 = (Resolve-Path 'models').Path + ';models'
+          $d3 = (Resolve-Path '..\build\QuestSandbox.QuestExport.5.var').Path + ';.'
+          $d1 = (Resolve-Path 'blender_export.py').Path + ';.'
+          $d2 = (Resolve-Path 'blender_weights.py').Path + ';.'
+          $common = @('--noconfirm', '--clean', '--onefile', '--add-data', $d1, '--add-data', $d2, '--add-data', $d3, '--add-data', $d4, '--distpath', '..\dist', '--workpath', '..\build\pyi', '--specpath', '..\build\pyi')
+          $vam = @('--collect-submodules', 'vam', '--hidden-import', 'vam_gui', '--hidden-import', 'ai_gui', '--collect-submodules', 'anthropic', '--collect-all', 'mediapipe', '--hidden-import', 'PIL.ImageTk', '--collect-all', 'tkinterdnd2')
+          foreach ($spec in @(@('--windowed','ModelConverter','modelconverter.py'), @('--console','ModelConverterCLI','modelconverter.py'),
+                              @('--windowed','ModelTransfer','transfer.py'), @('--console','ModelTransferCLI','transfer.py'))) {
+            $extra = if ($spec[2] -eq 'modelconverter.py') { $vam } else { @() }
+            python -m PyInstaller @common @extra $spec[0] --name $spec[1] $spec[2]
+            if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed for $($spec[1])" }
+          }
+
+      - name: Sample character conversion with the packaged EXE
+        shell: pwsh
+        run: |
+          $log = 'vam-sample.txt'
+          python Tools\make_vam_sample.py sample | Out-Null
+          $smile = 'QuestSandbox.SampleCharacter.1:/Custom/Atom/Person/Morphs/female/QuestSandbox/QS Smile.vmi'
+          .\dist\ModelConverterCLI.exe vam sample\SampleCharacter.qsx.json sample\out\SampleCharacter.glb --vam-root sample\SampleVaM --expression $smile 2>&1 | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw 'VaM export conversion failed' }
+          .\dist\ModelConverterCLI.exe vam sample\SampleVaM\AddonPackages\QuestSandbox.SampleCharacter.1.var sample\out\SampleCharacter_fromPreset.glb --vam-root sample\SampleVaM --base sample\SampleCharacter.qsx.json --mode high 2>&1 | Tee-Object -FilePath $log -Append
+          if ($LASTEXITCODE -ne 0) { throw 'VaM preset conversion failed' }
+          .\dist\ModelConverterCLI.exe vam-deps sample\SampleVaM\AddonPackages\QuestSandbox.SampleCharacter.1.var --vam-root sample\SampleVaM 2>&1 | Tee-Object -FilePath $log -Append
+          python Tools\package_vam_plugin.py dist | Out-Null
+
+      - name: Smoke-test EXEs
+        shell: pwsh
+        run: |
+          $log = 'exe-smoke.txt'
+          .\dist\ModelConverterCLI.exe --version 2>&1 | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw 'converter --version failed' }
+          .\dist\ModelConverterCLI.exe validate Samples\Robot.glb 2>&1 | Tee-Object -FilePath $log -Append
+          if ($LASTEXITCODE -ne 0) { throw 'validate failed' }
+          if ($env:BLENDER) {
+            .\dist\ModelConverterCLI.exe convert Samples\Robot.glb dist\Robot.quest.glb --max-texture 1024 2>&1 | Tee-Object -FilePath $log -Append
+            if ($LASTEXITCODE -ne 0) { throw 'convert failed' }
+          } else { 'Blender unavailable: EXE conversion smoke test skipped' | Tee-Object -FilePath $log -Append }
+          .\dist\ModelTransferCLI.exe --help 2>&1 | Tee-Object -FilePath $log -Append
+          if ($LASTEXITCODE -ne 0) { throw 'transfer --help failed' }
+          Get-FileHash -Algorithm SHA256 dist\*.exe | Format-Table -AutoSize | Out-String -Width 200 | Tee-Object -FilePath $log -Append
+
+      - name: Stage artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out\ModelConverter, out\ModelTransfer, out\evidence, out\plugin, out\sample, out\guide, out\fidelity | Out-Null
+          Copy-Item dist\ModelConverter.exe, dist\ModelConverterCLI.exe out\ModelConverter\
+          Copy-Item Samples\Robot.glb out\ModelConverter\
+          Copy-Item docs\INSTALL.md, docs\VAM_CONVERTER.md out\ModelConverter\
+          Copy-Item dist\ModelTransfer.exe, dist\ModelTransferCLI.exe out\ModelTransfer\
+          Copy-Item Tools\push-model.ps1 out\ModelTransfer\
+          Copy-Item docs\INSTALL.md out\ModelTransfer\
+          Copy-Item dist\QuestSandbox.QuestExport.5.var, VaMPlugin\Custom\Scripts\QuestSandbox\QuestExport.cs, docs\QSX_FORMAT.md out\plugin\
+          Copy-Item sample\out\* out\sample\
+          Copy-Item sample\SampleCharacter.qsx.json out\sample\
+          Copy-Item sample\SampleVaM\AddonPackages\QuestSandbox.SampleCharacter.1.var out\sample\
+          Copy-Item docs\VAM_CONVERTER.md, docs\QSX_FORMAT.md, docs\INSTALL.md out\guide\
+          Copy-Item docs\VAM_FIDELITY.md out\fidelity\
+          Copy-Item sample\out\SampleCharacter.glb.report.md out\fidelity\SampleCharacter.report.md
+          Copy-Item sample\out\SampleCharacter_fromPreset.glb.report.md out\fidelity\SampleCharacter_fromPreset.report.md
+          Copy-Item sample\out\SampleCharacter.preview.png out\fidelity\
+          Copy-Item python-tests.txt, exe-smoke.txt, vam-sample.txt out\evidence\
+          if (Test-Path blender-version.txt) { Copy-Item blender-version.txt out\evidence\ }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          retention-days: 3
+          name: ModelConverter
+          path: out/ModelConverter
+      - uses: actions/upload-artifact@v7
+        with:
+          retention-days: 3
+          name: ModelTransfer
+          path: out/ModelTransfer
+      - uses: actions/upload-artifact@v7
+        with:
+          retention-days: 3
+          name: VaM-Export-Plugin
+          path: out/plugin
+      - uses: actions/upload-artifact@v7
+        with:
+          retention-days: 3
+          name: VaM-Conversion-Guide
+          path: out/guide
+      - uses: actions/upload-artifact@v7
+        with:
+          retention-days: 3
+          name: evidence-windows
+          path: out/evidence

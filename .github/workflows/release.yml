@@ -1,0 +1,85 @@
+# Publishes build outputs (artifacts of a finished "Quest build & verify" run) as a GitHub Release:
+# fast CDN downloads, resumable, no sign-in for a public repo. Run from the Actions tab or the API.
+name: Publish release
+
+on:
+  push:
+    branches: ['**']
+    paths: ['release.txt']   # commit release.txt: line 1 = tag (v0.7.0), optional line "run <build run id>"
+  release:
+    types: [published]  # or publish a release (tag v...) on GitHub: the files are attached to it
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Run id of the finished build whose artifacts to publish (empty = newest of each)'
+        required: false
+        default: ''
+      tag:
+        description: 'Release tag, e.g. v0.7.0'
+        required: true
+      title:
+        description: 'Release title'
+        required: false
+        default: ''
+      artifacts:
+        description: 'Space-separated artifact names (e.g. "ModelConverter ModelTransfer QuestSandbox.apk")'
+        required: true
+        default: 'ModelConverter'
+      notes:
+        description: 'Release notes (markdown)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifacts and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ inputs.run_id }}
+          TAG: ${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
+          TITLE: ${{ inputs.title || format('Quest Sandbox {0}', github.event.release.tag_name || github.ref_name) }}
+          NAMES: ${{ inputs.artifacts || 'ModelConverter ModelTransfer QuestSandbox.apk' }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          sha=${GITHUB_SHA}
+          if [ "${GITHUB_REF_TYPE}" = "branch" ] && [ -z "${{ inputs.tag }}" ]; then   # release.txt push
+            TAG=$(gh api "repos/$REPO/contents/release.txt?ref=$sha" --jq .content | base64 -d | head -1 | tr -d '[:space:]')
+            [[ "$TAG" =~ ^v[0-9A-Za-z._-]+$ ]] || { echo "::error::release.txt must start with a tag like v0.7.0"; exit 1; }
+            TITLE="Quest Sandbox $TAG"
+            RUN_ID=$(gh api "repos/$REPO/contents/release.txt?ref=$sha" --jq .content | base64 -d | sed -n 's/^run[[:space:]]\+\([0-9]\+\).*/\1/p' | head -1)
+          fi
+          mkdir -p art out
+          for name in $NAMES; do
+            run="$RUN_ID"
+            if [ -z "$run" ]; then   # newest unexpired artifact with this name
+              run=$(gh api "repos/$REPO/actions/artifacts?name=$name&per_page=1" --jq '.artifacts[0].workflow_run.id // empty')
+              [ -n "$run" ] || { echo "::error::No artifact named $name"; exit 1; }
+            fi
+            echo "$name from run $run"
+            gh run download "$run" -R "$REPO" -n "$name" -D "art/$name"
+            if find "art/$name" -type f -name '*.apk' | grep -q .; then
+              find "art/$name" -type f -name '*.apk' -exec cp {} out/ \;      # APKs are published as-is (sideload directly)
+            else
+              (cd "art/$name" && zip -qr "../../out/$name-$TAG.zip" .)
+            fi
+          done
+          ls -la out
+          default_notes=$(printf '%s\n' \
+            "Quest Sandbox $TAG for personal use." "" \
+            "- **ModelConverter-$TAG.zip**: Windows converter. Unzip and run ModelConverter.exe. Install Blender 4.2 LTS for the best skin weights." \
+            "- **ModelTransfer-$TAG.zip**: sends GLBs to the Quest." \
+            "- **QuestSandbox.apk**: install with SideQuest (Developer Mode). Re-convert characters with this converter version.")
+          if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/* -R "$REPO" --clobber
+          else
+            gh release create "$TAG" out/* -R "$REPO" --target "$sha" --title "$TITLE" --notes "${NOTES:-$default_notes}"
+          fi
+          echo "::notice title=Release::https://github.com/$REPO/releases/tag/$TAG"

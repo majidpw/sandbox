@@ -1,0 +1,352 @@
+# Builds and verifies the whole deliverable set.
+#   typecheck     - license-free C# check against the real Unity 6000.0.66f2 assemblies
+#   python-tests  - converter/transfer tests incl. real Blender conversions (Linux)
+#   windows       - ModelConverter.exe + ModelTransfer.exe (reusable workflow)
+#   unity-tests   - Unity EditMode + PlayMode tests (GameCI, needs Unity license secrets)
+#   apk           - Android ARM64 IL2CPP APK (GameCI, needs Unity license secrets) + APK inspection
+#   report        - Installation guide + verification report artifacts from the real job results
+name: Quest build & verify
+
+on:
+  push:
+    branches: ['**']      # every push is built; no separate pull_request run (it rebuilt everything a second time)
+  workflow_dispatch:
+    inputs:
+      release:
+        description: 'Release APK (untick for a development build with profiler support)'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  checks: write
+
+concurrency:
+  group: quest-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UNITY_VERSION: 6000.0.66f2
+  UNITY_IMAGE: unityci/editor:ubuntu-6000.0.66f2-android-3
+
+jobs:
+  license:
+    name: Unity license secrets present?
+    runs-on: ubuntu-latest
+    outputs:
+      available: ${{ steps.check.outputs.available }}
+      unity_changed: ${{ steps.changes.outputs.unity }}
+      converter_changed: ${{ steps.changes.outputs.converter }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # Only rebuild the APK / rerun Unity tests when the Quest app itself changed
+      # (Unity assets, packages or project settings). Manual runs (Run workflow) always build.
+      - id: changes
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BEFORE" 2>/dev/null; then
+            echo "unity=true" >> "$GITHUB_OUTPUT"; echo "converter=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          # The Windows converter (the most expensive minutes: Windows counts 2x) only when its sources changed.
+          if git diff --name-only "$BEFORE" "${{ github.sha }}" | grep -qE '^(Converter/|VaMPlugin/|Tools/|Tests/|\.github/workflows/converter-windows\.yml)'; then
+            echo "converter=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "converter=false" >> "$GITHUB_OUTPUT"; echo "::notice title=Converter not rebuilt::No converter files changed in this push."
+          fi
+          if git diff --name-only "$BEFORE" "${{ github.sha }}" | grep -qE '^(Assets/|Packages/|ProjectSettings/)'; then
+            echo "unity=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "unity=false" >> "$GITHUB_OUTPUT"; echo "::notice title=APK not rebuilt::No Quest app (Unity) files changed in this push."
+          fi
+      - id: check
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: |
+          if [ -n "$UNITY_EMAIL" ] && [ -n "$UNITY_PASSWORD" ] && { [ -n "$UNITY_LICENSE" ] || [ -n "$UNITY_SERIAL" ]; }; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::warning title=Unity license missing::Add UNITY_LICENSE (or UNITY_SERIAL), UNITY_EMAIL and UNITY_PASSWORD repository secrets to compile the APK. See docs/INSTALL.md section 'GitHub secrets'."
+          fi
+
+  typecheck:
+    name: C# type-check (Unity 6 assemblies, no license)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: false
+          android: true
+          dotnet: false
+          large-packages: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '8.0.x'
+      - name: Extract Unity managed assemblies from the GameCI image
+        run: |
+          docker pull "$UNITY_IMAGE"
+          id=$(docker create "$UNITY_IMAGE")
+          mkdir -p unityref
+          docker cp "$id:/opt/unity/Editor/Data/Managed/UnityEngine" unityref/
+          docker rm "$id"
+      - name: Type-check
+        run: |
+          python3 Tools/typecheck/typecheck.py unityref/UnityEngine 2>&1 | tee typecheck.txt; rc=${PIPESTATUS[0]}
+          echo "--- VaM plugin (C# 6, Unity assemblies + unverified VaM API stubs)" | tee -a typecheck.txt
+          python3 Tools/typecheck/typecheck.py unityref/UnityEngine --vam-plugin 2>&1 | tee -a typecheck.txt; exit $(( rc | ${PIPESTATUS[0]} ))
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          retention-days: 3
+          name: evidence-typecheck
+          path: typecheck.txt
+
+  python-tests:
+    name: Python tests (Linux, real Blender)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Blender
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq blender python3-numpy
+          python3 -m pip install -r Converter/requirements.txt
+      - name: Run tests
+        run: |
+          { python3 --version; blender --version | head -1; } > python-tests-linux.txt
+          python3 -m unittest discover -s Tests -v 2>&1 | tee -a python-tests-linux.txt; exit ${PIPESTATUS[0]}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          retention-days: 3
+          name: evidence-python-linux
+          path: python-tests-linux.txt
+
+  windows:
+    name: Windows tools
+    needs: license
+    if: needs.license.outputs.converter_changed == 'true'
+    uses: ./.github/workflows/converter-windows.yml
+
+  unity-tests:
+    name: Unity EditMode + PlayMode tests
+    needs: license
+    if: needs.license.outputs.available == 'true' && github.event_name != 'pull_request' && needs.license.outputs.unity_changed == 'true'   # only when the Quest app changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: false
+          android: true
+          large-packages: false
+      # Restore the newest Unity Library; it is saved again at the end of the job even when the
+      # build fails, so retries reuse imported assets and compiled shaders.
+      - uses: actions/cache/restore@v6
+        with:
+          path: Library
+          key: Library-test-${{ hashFiles('Assets/**', 'Packages/**', 'ProjectSettings/**') }}-${{ github.run_id }}
+          restore-keys: Library-test-
+      - uses: game-ci/unity-test-runner@v4
+        id: tests
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          unityVersion: ${{ env.UNITY_VERSION }}
+          customImage: ${{ env.UNITY_IMAGE }}
+          testMode: all
+          customParameters: -buildTarget Android
+          artifactsPath: test-results
+          githubToken: ${{ secrets.GITHUB_TOKEN }}
+          checkName: Unity test results
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          retention-days: 3
+          name: evidence-unity-tests
+          path: test-results
+      - name: Make Library readable for the cache (and free disk for the cache archive)
+        if: always() && !cancelled()
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" Library || true
+          # The cache tarball needs several GB; the Unity image and build outputs are no longer needed.
+          sudo rm -rf build out Library/Bee/artifacts Library/il2cpp_cache Temp || true
+          docker system prune -af >/dev/null 2>&1 || true
+          df -h . | tail -1
+      - uses: actions/cache/save@v6
+        if: always() && !cancelled()
+        continue-on-error: true   # a cache that cannot be saved must not fail a good APK
+        with:
+          path: Library
+          key: Library-test-${{ hashFiles('Assets/**', 'Packages/**', 'ProjectSettings/**') }}-${{ github.run_id }}
+
+  apk:
+    name: Build QuestSandbox.apk (Android ARM64 IL2CPP)
+    needs: license
+    if: needs.license.outputs.available == 'true' && github.event_name != 'pull_request' && needs.license.outputs.unity_changed == 'true'   # only when the Quest app changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 180   # first build without Library cache compiles all shader variants
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: false
+          android: false   # keep the runner's SDK build-tools for apksigner/aapt2
+          large-packages: false
+      # Restore the newest Unity Library; it is saved again at the end of the job even when the
+      # build fails, so retries reuse imported assets and compiled shaders.
+      - uses: actions/cache/restore@v6
+        with:
+          path: Library
+          key: Library-Android-${{ hashFiles('Assets/**', 'Packages/**', 'ProjectSettings/**') }}-${{ github.run_id }}
+          restore-keys: Library-Android-
+      # Pass 1: apply XR/player settings, scripting defines and input handling, then exit.
+      # The build must start in a fresh editor so editor and player compile with the same
+      # defines (otherwise: "script class layout is incompatible between the editor and the player").
+      # GameCI's output check always fails this pass (it produces no APK by design); pass 2 re-runs
+      # QuestSetup.Configure + Validate and throws on any real configuration problem.
+      - name: Configure project (Unity pass 1)
+        continue-on-error: true
+        uses: game-ci/unity-builder@v6
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          unityVersion: ${{ env.UNITY_VERSION }}
+          customImage: ${{ env.UNITY_IMAGE }}
+          targetPlatform: Android
+          buildName: QuestSandbox
+          buildsPath: build
+          buildMethod: QuestSandbox.Editor.QuestBuild.ConfigureCI
+          manualExit: true
+          versioning: None
+          allowDirtyBuild: true
+      # GameCI v6's post-build validation reports an error even after Unity prints "Build succeeded";
+      # the next step is the real gate (APK present, Unity summary says Succeeded, signed, ARM64).
+      - name: Build APK (Unity pass 2)
+        id: unitybuild
+        continue-on-error: true
+        uses: game-ci/unity-builder@v6
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          QUEST_RELEASE: ${{ (github.event_name == 'workflow_dispatch' && inputs.release == false) && '0' || '1' }}   # release by default: faster runtime, no dev overhead
+        with:
+          unityVersion: ${{ env.UNITY_VERSION }}
+          customImage: ${{ env.UNITY_IMAGE }}
+          targetPlatform: Android
+          androidExportType: androidPackage
+          buildName: QuestSandbox
+          buildsPath: build
+          buildMethod: QuestSandbox.Editor.QuestBuild.BuildCI
+          manualExit: true
+          versioning: None
+          allowDirtyBuild: true
+          androidKeystoreName: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && 'release.keystore' || '' }}
+          androidKeystoreBase64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          androidKeystorePass: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          androidKeyaliasName: ${{ secrets.ANDROID_KEYALIAS_NAME }}
+          androidKeyaliasPass: ${{ secrets.ANDROID_KEYALIAS_PASS }}
+      - name: Inspect APK (package, signature, ABI, permissions)
+        run: |
+          sudo chown -R "$USER" build || true
+          APK=$(find build -name '*.apk' | head -1)
+          test -n "$APK" || { echo "No APK produced"; exit 1; }
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          mkdir -p out
+          cp "$APK" out/QuestSandbox.apk
+          SUMMARY=$(find build -name unity-build-summary.txt | head -1); [ -n "$SUMMARY" ] && cp "$SUMMARY" out/
+          grep -q "^result: Succeeded" "$SUMMARY" || { echo "::error::Unity build summary does not report success"; cat "$SUMMARY"; exit 1; }
+          {
+            echo "apk: QuestSandbox.apk"
+            echo "sha256: $(sha256sum out/QuestSandbox.apk | cut -d' ' -f1)"
+            echo "bytes: $(stat -c %s out/QuestSandbox.apk)"
+            echo "--- aapt2 dump badging"
+            "$BT/aapt2" dump badging out/QuestSandbox.apk | grep -E "^package:|sdkVersion|targetSdkVersion|uses-permission|native-code|application-label" || true
+            echo "--- apksigner verify"
+            "$BT/apksigner" verify --verbose --print-certs out/QuestSandbox.apk | grep -E "Verified|Signer #1 certificate DN|SHA-256 digest" || true
+            echo "--- native libraries"
+            unzip -l out/QuestSandbox.apk | grep -E "lib/.*\.so" | awk '{print $4}'
+            echo "--- manifest features"
+            "$BT/aapt2" dump xmltree out/QuestSandbox.apk --file AndroidManifest.xml | grep -E "com.oculus|android.hardware.vr|com.unity.xr|handtracking|passthrough|INTERNET" || true
+          } | tee out/apk-inspection.txt
+          unzip -l out/QuestSandbox.apk | grep -q "lib/arm64-v8a/libil2cpp.so" || { echo "::error::libil2cpp.so for arm64-v8a missing"; exit 1; }
+          if unzip -l out/QuestSandbox.apk | grep -q "lib/armeabi-v7a/"; then echo "::error::unexpected 32-bit ABI"; exit 1; fi
+          "$BT/apksigner" verify out/QuestSandbox.apk
+      - uses: actions/upload-artifact@v7
+        with:
+          retention-days: 3
+          name: QuestSandbox.apk
+          path: |
+            out/QuestSandbox.apk
+            out/apk-inspection.txt
+            out/unity-build-summary.txt
+          if-no-files-found: error
+      - name: Make Library readable for the cache (and free disk for the cache archive)
+        if: always() && !cancelled()
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" Library || true
+          # The cache tarball needs several GB; the Unity image and build outputs are no longer needed.
+          sudo rm -rf build out Library/Bee/artifacts Library/il2cpp_cache Temp || true
+          docker system prune -af >/dev/null 2>&1 || true
+          df -h . | tail -1
+      - uses: actions/cache/save@v6
+        if: always() && !cancelled()
+        continue-on-error: true   # a cache that cannot be saved must not fail a good APK
+        with:
+          path: Library
+          key: Library-Android-${{ hashFiles('Assets/**', 'Packages/**', 'ProjectSettings/**') }}-${{ github.run_id }}
+
+  report:
+    name: Installation guide + verification report
+    needs: [license, typecheck, python-tests, windows, unity-tests, apk]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8      # only the small evidence files, not the large EXEs
+        with:
+          path: evidence
+          pattern: evidence-*
+      - uses: actions/download-artifact@v8
+        continue-on-error: true                  # absent when the APK was not rebuilt
+        with:
+          path: evidence
+          pattern: QuestSandbox.apk
+      - name: Generate VERIFICATION.md
+        env:
+          RESULT_LICENSE: ${{ needs.license.outputs.available }}
+          RESULT_TYPECHECK: ${{ needs.typecheck.result }}
+          RESULT_PYTHON: ${{ needs.python-tests.result }}
+          RESULT_WINDOWS: ${{ needs.windows.result }}
+          RESULT_UNITY_TESTS: ${{ needs.unity-tests.result }}
+          RESULT_APK: ${{ needs.apk.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMMIT: ${{ github.sha }}
+        run: python3 Tools/make_verification.py evidence out/VERIFICATION.md
+      - uses: actions/upload-artifact@v7
+        with:
+          retention-days: 3
+          name: Verification-Report
+          path: out/VERIFICATION.md
+      - uses: actions/upload-artifact@v7
+        with:
+          retention-days: 3
+          name: Installation-Guide
+          path: docs/INSTALL.md

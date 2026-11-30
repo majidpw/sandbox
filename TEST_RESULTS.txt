@@ -1,12 +1,8 @@
-test_corrupt (test_converter.ConverterTest.test_corrupt) ... ok
-test_external_uri (test_converter.ConverterTest.test_external_uri) ... ok
-test_failed_extraction_keeps_output (test_converter.ConverterTest.test_failed_extraction_keeps_output) ... ok
-test_sample (test_converter.ConverterTest.test_sample) ... ok
-test_var_roundtrip (test_converter.ConverterTest.test_var_roundtrip) ... ok
+v0.5 (this development session, Linux container; see docs/VERIFICATION.md for details)
 
-----------------------------------------------------------------------
-Ran 5 tests in 0.006s
-
-OK
-
-v0.4: Python converter regression tests: 5 passed. New C# controls not compiled or tested in Unity or on Quest. No APK generated.
+Python: python3 -m unittest discover -s Tests -v  -> Ran 15 tests, OK
+  (5 original converter tests + 10 new: transfer utility with fake adb, CLI, VAR dependency
+   resolution, morph GLB, and 2 REAL Blender 4.0.2 conversions incl. "decimate never touches shape keys")
+C#: Tools/typecheck/typecheck.py against Unity 6000.0.66f2 managed assemblies -> Build succeeded, 0 warnings, 0 errors
+Unity compile/tests, APK build: NOT RUN here (no Unity license in this environment) -> run by GitHub Actions once secrets exist
+Quest headset tests: NOT RUN (no device)

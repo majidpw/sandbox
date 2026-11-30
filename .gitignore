@@ -6,3 +6,13 @@ UserSettings/
 Builds/
 __pycache__/
 *.pyc
+build/
+dist/
+out/
+test-results/
+*.keystore
+*.ulf
+.vs/
+*.csproj
+*.sln
+Converter/models/

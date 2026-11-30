@@ -76,3 +76,39 @@ Or use `adb push` to `/sdcard/Android/data/com.localsandbox.questcharacter/files
 Open Character controls in the main world menu. Select Physics mode until OFF and reload your clothed character first. Face me / Face away / Turn left / Turn right set the model's orientation relative to the viewer. Follow gaze / Avert gaze / Neutral gaze change bounded head tracking; this is not eye tracking. Original pose restores the initial upper-arm pose, and T calibration aligns the upper arms to the model's horizontal axis for rig inspection. Rig naming and forward-axis assumptions may require model-specific calibration. These controls deliberately do not edit live ragdolls or active joint drives. Existing physics and passthrough features are unchanged. Use the existing local GLB library to select complete clothed outfit variants. The original demo uses ordinary physics test objects.
 
 C# compilation and Quest tests have not been performed. Native VaM appearance preset reconstruction is still incomplete. The v0.4 additions are source only.
+
+## v0.5: completion pass (supersedes conflicting details above)
+
+**Build and CI.** `.github/workflows/quest-build.yml` (GameCI) compiles the Android ARM64 IL2CPP APK, runs the Unity EditMode/PlayMode tests, type-checks the C# without a license, runs the Python tests with real Blender, builds the Windows EXEs (`converter-windows.yml`), and publishes these artifacts: `QuestSandbox.apk`, `ModelConverter`, `ModelTransfer`, `Installation-Guide`, `Verification-Report`. The Unity jobs need the license secrets in `docs/INSTALL.md` §1. `Quest Sandbox → Configure Project for Quest` (`QuestSetup.cs`) now sets the OpenXR loader, the Meta Quest / Session / Camera / Hand Tracking / Hand Aim features, the Oculus Touch profile, single-pass instanced rendering, Vulkan, Linear color, IL2CPP ARM64, minSdk 32, removal of the internet permission, input handling, the glTFast always-included shaders and the defines `GLTFAST_KEEP_MESH_DATA;GLTFAST_SAFE`. The build runs it automatically, so manual Project Settings steps are no longer required.
+
+**Runtime additions** (`Assets/Sandbox/Scripts`):
+- `HandContacts`: 15 phalanx capsules, 5 fingertips and the palm per hand; pinch or whole-hand grip grabbing; throw velocity; tracking-loss release; ignores collisions with the held object.
+- Head tracking through the Input System `TrackedPoseDriver`.
+- Menu labels now have a font assigned (`LegacyRuntime.ttf`). TextMesh labels created from code were invisible without one.
+- `HumanoidMap` / `ColliderFitter`: name-based bone discovery; capsules fitted from skin weights (80th-percentile radius).
+- `RigPhysics` / `RagdollController`: anatomical joint axes with hinge limits for elbows and knees, plus physics modes OFF / POSE / ACTIVE / RAGDOLL. ACTIVE adds mass-scaled muscle drives, a bounded balance assist, impact weakening and auto recovery.
+- `PoseLibrary`: rest, T-pose, A-pose, arms forward and wave. Static models are posed directly; driven rigs get joint-drive targets.
+- `CharacterDirection`: skeleton-derived facing, bounded head and eye gaze, two-bone IK reach to the nearest prop or the viewer's hand (static models).
+- `SecondaryMotion`: verlet spring bones for hair and clothing chains found by bone name, with collision against the body capsules, capped at 96 joints.
+- `SandboxSettings`: persistent settings and mobile budgets (72 Hz, 300k-triangle limit for physics).
+
+**Desktop tools** (`Converter/`):
+- `modelconverter.py` → `ModelConverter.exe`: GUI, or CLI when given arguments.
+- Morph-safe optimization: texture downscaling, and decimation only on meshes without shape keys.
+- Blender auto-detection; VAR dependency listing and local resolution; embedded-GLB extraction.
+- `transfer.py` → `ModelTransfer.exe`: adb-based validate, push, list, delete and APK install.
+
+**Still not implemented:** native VaM appearance-preset reconstruction (blocked by the missing licensed base mesh, morph topology, rig and material references), mesh-level soft-body/cloth simulation, real-world occlusion and scene meshes. Gaze is head/eye-bone aiming, not eye tracking. IK reach and turning are limited to static models by design. Physics contact stays approximate, and there is no haptic feedback with bare hands. See `docs/VERIFICATION.md` (this session) and the CI `Verification-Report` for what was actually compiled and tested. No Quest hardware test has been performed.
+
+## v0.6: characters, props, lighting and room (source; see docs/FEATURES.md)
+
+- **Appearance:** outfit and hair swapping (GLBs bound to the character skeleton), accessory layers, skin tone and hair colour, aging (older only), height, a morph editor, and tattoo/wrinkle/vein overlays.
+- **Props and lights:** grip-snapping props (flashlights, stick, prop gun, rope, ball) that stay where released; per-pixel hand-held flashlights.
+- **Lighting:** a three-point rig with presets, optional shadows and a generated reflection.
+- **Room:** calibration from the Space Setup scan, the Guardian boundary, or a fingertip touch; wall and table colliders; boundary-safe placement.
+- **Other:** scene save/load, photo, grab-to-move, idle life (blink, breathing, saccades), fixed foveated rendering and dynamic resolution.
+- **Converter:** `--export outfit|hair` and mesh-kind name prefixes (`body:`, `cloth:`, `hair:`, `lashes:`). ModelTransfer can push outfits, hair and overlays.
+
+**Status:**
+- These features are type-checked against the Unity 6000.0.66f2 assemblies and covered by new EditMode/PlayMode tests (run in CI).
+- None of them have been tested on a headset.

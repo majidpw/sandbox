@@ -1,0 +1,16 @@
+<!-- Keeps engine components that are only created natively by GameObject.CreatePrimitive (hand proxies,
+     props, buttons). With "Strip Engine Code", Unity removed CapsuleCollider/SphereCollider because no
+     script referenced them, so GetComponent<Collider>() returned null on the headset. -->
+<linker>
+  <assembly fullname="UnityEngine.PhysicsModule">
+    <type fullname="UnityEngine.BoxCollider" preserve="all"/>
+    <type fullname="UnityEngine.SphereCollider" preserve="all"/>
+    <type fullname="UnityEngine.CapsuleCollider" preserve="all"/>
+    <type fullname="UnityEngine.MeshCollider" preserve="all"/>
+  </assembly>
+  <assembly fullname="UnityEngine.CoreModule">
+    <type fullname="UnityEngine.MeshFilter" preserve="all"/>
+    <type fullname="UnityEngine.MeshRenderer" preserve="all"/>
+    <type fullname="UnityEngine.LineRenderer" preserve="all"/>
+  </assembly>
+</linker>
