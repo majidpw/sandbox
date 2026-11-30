@@ -25,7 +25,7 @@ namespace QuestSandbox
 {
     public class QuestExport : MVRScript
     {
-        const string Version = "1.2";
+        const string Version = "1.3";
         const string OutRoot = "Saves/QuestExport";
         JSONStorableString status;
         JSONStorableFloat textureSize;
@@ -59,8 +59,8 @@ namespace QuestSandbox
                 string name = Safe(containingAtom.uid);
                 string folder = OutRoot + "/" + name;
                 FileManagerSecure.CreateDirectory(folder);
-                var doc = Export(containingAtom, withBase, (int)textureSize.val, includeClothing.val, includeHair.val);
                 string path = folder + "/" + name + ".qsx.json";
+                var doc = Export(containingAtom, withBase, (int)textureSize.val, includeClothing.val, includeHair.val, folder + "/" + name);
                 FileManagerSecure.WriteAllText(path, doc.ToString());
                 status.val = "Exported " + path + "\n" + doc["notes"].Count + " note(s). Open it in ModelConverter.";
                 SuperController.LogMessage("QuestExport: wrote " + path);
@@ -72,13 +72,15 @@ namespace QuestSandbox
             }
         }
 
-        public static JSONClass Export(Atom containingAtom, bool withBase, int maxTexture, bool clothing, bool hair)
+        // texturePrefix: path prefix for the texture PNGs written next to the .qsx.json (one file each;
+        // embedding them as base64 made a multi-GB JSON string and VaM ran out of memory).
+        public static JSONClass Export(Atom containingAtom, bool withBase, int maxTexture, bool clothing, bool hair, string texturePrefix)
         {
             var doc = new JSONClass();
             doc["format"] = "qsx"; doc["version"].AsInt = 1; doc["exporter"] = "QuestExport " + Version;
             doc["atom"] = containingAtom.uid; doc["units"] = "meters"; doc["space"] = "unity-world";
             var notes = new JSONArray(); doc["notes"] = notes;
-            var textures = new TextureCache(maxTexture);
+            var textures = new TextureCache(maxTexture, texturePrefix);
 
             // Skeleton (world-space, current pose; expected to be the reset/bind pose).
             var bones = VaMAccess.Bones(containingAtom);
@@ -159,7 +161,7 @@ namespace QuestSandbox
                 string png = tex.Encode(texture, parts[1] == "normal");
                 if (png != null) t[parts[1]] = png; else notes.Add("Texture " + parts[0] + " on " + mat.name + " could not be captured.");
             }
-            o["textures_png_base64"] = t;
+            o["textures_png_files"] = t;
             if (mat.HasProperty("_Color")) o["color"] = Color(mat.GetColor("_Color"));
             if (mat.HasProperty("_SpecColor")) o["specular_color"] = Color(mat.GetColor("_SpecColor"));
             if (mat.HasProperty("_Shininess")) o["gloss"].AsFloat = mat.GetFloat("_Shininess");
@@ -192,8 +194,8 @@ namespace QuestSandbox
     class TextureCache
     {
         readonly Dictionary<Texture, string> cache = new Dictionary<Texture, string>();
-        readonly int maxSize;
-        public TextureCache(int maxSize) { this.maxSize = Mathf.Max(64, maxSize); }
+        readonly int maxSize; readonly string prefix; int count;
+        public TextureCache(int maxSize, string prefix) { this.maxSize = Mathf.Max(64, maxSize); this.prefix = prefix; }
         public string Encode(Texture source, bool linear)
         {
             string done;
@@ -208,10 +210,14 @@ namespace QuestSandbox
                 Graphics.Blit(source, rt);
                 RenderTexture.active = rt;
                 var tex = new Texture2D(w, h, TextureFormat.RGBA32, false, linear);
-                tex.ReadPixels(new Rect(0, 0, w, h), 0, 0);
-                tex.Apply();
-                done = Convert.ToBase64String(tex.EncodeToPNG());
-                UnityEngine.Object.Destroy(tex);
+                try
+                {
+                    tex.ReadPixels(new Rect(0, 0, w, h), 0, 0);
+                    string path = prefix + ".tex" + (count++).ToString("000") + ".png";
+                    FileManagerSecure.WriteAllBytes(path, tex.EncodeToPNG());
+                    done = path.Substring(path.LastIndexOf('/') + 1);   // file name, next to the .qsx.json
+                }
+                finally { UnityEngine.Object.DestroyImmediate(tex); }   // free now, not at frame end
             }
             catch (Exception) { done = null; }
             finally { RenderTexture.active = previous; RenderTexture.ReleaseTemporary(rt); }
@@ -299,7 +305,8 @@ namespace QuestSandbox
                     stage = "export";
                     if (person == null) foreach (var a in sc.GetAtoms()) if (a.type == "Person") { person = a; break; }
                     if (person == null) throw new System.Exception("no Person atom in the loaded content");
-                    var doc = QuestExport.Export(person, r["with_base"].AsBool, r["max_texture"] != null ? r["max_texture"].AsInt : 4096, true, true);
+                    string prefix = output.EndsWith(".qsx.json") ? output.Substring(0, output.Length - 9) : output;
+                    var doc = QuestExport.Export(person, r["with_base"].AsBool, r["max_texture"] != null ? r["max_texture"].AsInt : 2048, true, true, prefix);
                     if (string.IsNullOrEmpty(preset)) doc["notes"].Add("Exported from a scene: the pose was not reset; the converter warns if bones look posed.");
                     FileManagerSecure.WriteAllText(output, doc.ToString());
                     FileManagerSecure.WriteAllText(Folder + "/" + id + ".done", output);

@@ -13,7 +13,7 @@ namespace SimpleJSON {
   public class JSONArray : JSONNode { }
   public class JSONData : JSONNode { public JSONData(float f) { } public JSONData(string s) { } public JSONData(int i) { } }
 }
-namespace MVR.FileManagementSecure { public static class FileManagerSecure { public static void CreateDirectory(string p) { } public static void WriteAllText(string p, string t) { } public static bool FileExists(string p) { return false; } public static string ReadAllText(string p) { return null; } public static void DeleteFile(string p) { } } }
+namespace MVR.FileManagementSecure { public static class FileManagerSecure { public static void CreateDirectory(string p) { } public static void WriteAllText(string p, string t) { } public static bool FileExists(string p) { return false; } public static string ReadAllText(string p) { return null; } public static void DeleteFile(string p) { } public static void WriteAllBytes(string p, byte[] b) { } } }
 public class JSONStorableUrl : JSONStorableParam { public string val; }
 public class JSONStorable : MonoBehaviour { public JSONStorableUrl GetUrlJSONParam(string n) { return null; } public void CallAction(string n) { } }
 public class Atom : MonoBehaviour { public string type; public string uid; public JSONStorable GetStorableByID(string id) { return null; } }

@@ -670,7 +670,9 @@ def auto_convert(var_path, output_glb, opts, hub_consent=False, download_depende
             details['dependencies'] = dep
             if dep['missing'] and not hub_consent:
                 details['dependency_note'] = 'Hub downloads need your one-time confirmation of the VaM Hub 18+ notice.'
-        qsx_path, info = auto.export_with_vam(var_path, opts.vam_root, progress=lambda f, m: log(f, m), launcher=launcher)
+        # Quest mode never needs more than 2048 px (it downsizes further); capture less to keep VaM's memory low.
+        cap = 4096 if opts.mode == 'high' else 2048
+        qsx_path, info = auto.export_with_vam(var_path, opts.vam_root, max_texture=cap, progress=lambda f, m: log(f, m), launcher=launcher)
         details['vam_export'] = info
         fwd = opts.progress
         opts.progress = (lambda f, m: fwd(0.55 + f * 0.45, m)) if fwd else None

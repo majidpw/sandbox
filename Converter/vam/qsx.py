@@ -75,12 +75,25 @@ class QCharacter:
         return bodies[0] if bodies else next((m for m in self.meshes if m.kind == 'body'), None)
 
 
+def _sidecar(base_dir, name):
+    """Reads a texture file written next to the export. Only a plain file name in the same folder."""
+    if base_dir is None:
+        raise ValueError('This export references texture files; load it from its file path')
+    if name != pathlib.PurePath(name).name or name.startswith('.') or not name.lower().endswith('.png'):
+        raise ValueError(f'Unsafe texture file reference in export: {name!r}')
+    f = base_dir / name
+    if not f.is_file():
+        raise ValueError(f'Texture file missing next to the export: {name}')
+    return f.read_bytes()
+
+
 def load(path_or_bytes):
     if isinstance(path_or_bytes, (str, pathlib.Path)):
         raw = pathlib.Path(path_or_bytes).read_bytes(); src = str(path_or_bytes)
     else:
         raw = path_or_bytes; src = 'memory'
     doc = json.loads(raw.decode('utf-8-sig'))
+    base_dir = pathlib.Path(path_or_bytes).parent if isinstance(path_or_bytes, (str, pathlib.Path)) else None
     if doc.get('format') != 'qsx':
         raise ValueError('Not a QSX export (missing "format": "qsx")')
     if int(doc.get('version', 0)) != 1:
@@ -90,6 +103,9 @@ def load(path_or_bytes):
         ch.bones.append(QBone(b['name'], int(b.get('parent', -1)), np.array(b['position'], np.float64), np.array(b['rotation'], np.float64)))
     for m in doc.get('materials', []):
         tex = {k: base64.b64decode(v) for k, v in (m.get('textures_png_base64') or {}).items() if v}
+        for k, name in (m.get('textures_png_files') or {}).items():   # QuestExport 1.3+: PNG files next to the .qsx.json
+            if name and k not in tex:
+                tex[k] = _sidecar(base_dir, name)
         ch.materials.append(QMaterial(m.get('name', 'material'), m.get('shader', ''), tex, dict(m.get('texture_urls') or {}),
                                       tuple(m.get('color', (1, 1, 1, 1))), m.get('gloss'), m.get('alpha_adjust'), int(m.get('render_queue', 2000))))
     for m in doc.get('meshes', []):
