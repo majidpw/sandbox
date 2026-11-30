@@ -75,6 +75,16 @@ class QCharacter:
         return bodies[0] if bodies else next((m for m in self.meshes if m.kind == 'body'), None)
 
 
+def _num(v, default=None):
+    """VaM's SimpleJSON writes numbers as strings ("0.5"); accept both, None/empty -> default."""
+    if v is None or v == '':
+        return default
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return default
+
+
 def _sidecar(base_dir, name):
     """Reads a texture file written next to the export. Only a plain file name in the same folder."""
     if base_dir is None:
@@ -107,7 +117,8 @@ def load(path_or_bytes):
             if name and k not in tex:
                 tex[k] = _sidecar(base_dir, name)
         ch.materials.append(QMaterial(m.get('name', 'material'), m.get('shader', ''), tex, dict(m.get('texture_urls') or {}),
-                                      tuple(m.get('color', (1, 1, 1, 1))), m.get('gloss'), m.get('alpha_adjust'), int(m.get('render_queue', 2000))))
+                                      tuple(_num(x, 1.0) for x in (m.get('color') or (1, 1, 1, 1))), _num(m.get('gloss')),
+                                      _num(m.get('alpha_adjust')), int(_num(m.get('render_queue'), 2000))))
     for m in doc.get('meshes', []):
         v = f32(m['vertices'], 3)
         uv = f32(m.get('uv'), 2)

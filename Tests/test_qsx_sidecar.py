@@ -24,6 +24,19 @@ class SidecarTests(unittest.TestCase):
             ch = qsx.load(d / 'x.qsx.json')
             self.assertEqual(ch.materials[0].textures['diffuse'], PNG)
 
+    def test_numbers_written_as_strings(self):
+        # VaM's SimpleJSON serialises numbers as strings; the first real export with materials did this.
+        d = doc({})
+        d['version'] = '1'
+        d['materials'][0].update({'color': ['1', '0.9', '0.8', '1'], 'gloss': '0.5', 'alpha_adjust': '-0.2', 'render_queue': '2450'})
+        d['meshes'][0]['submeshes'][0]['material'] = '0'
+        d['meshes'][0]['to_world'] = [str(x) for x in (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)]
+        d['bones'] = [{'name': 'hip', 'parent': '-1', 'position': ['0', '1', '0'], 'rotation': ['0', '0', '0', '1']}]
+        ch = qsx.load(json.dumps(d).encode())
+        m = ch.materials[0]
+        self.assertEqual((m.color, m.gloss, m.alpha_adjust, m.render_queue), ((1.0, 0.9, 0.8, 1.0), 0.5, -0.2, 2450))
+        self.assertEqual(1 + m.alpha_adjust, 0.8)
+
     def test_rejects_paths_and_missing_files(self):
         with tempfile.TemporaryDirectory() as d:
             d = pathlib.Path(d)
