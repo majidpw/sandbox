@@ -141,6 +141,7 @@ def _run_export(root, exe, req, say, launcher, timeout):
     auto = root / AUTO_DIR
     for stale in ('alive.txt', 'request.json'):
         (auto / stale).unlink(missing_ok=True)
+    req = dict(req, created=f'{time.time():.0f}')   # the plugin ignores requests older than 10 minutes
     (auto / 'request.json').write_text(json.dumps(req))
     say(0.15, f'Starting VaM in the background to export {req.get("preset") or req.get("scene")}')
     proc = launcher(['VaM', '-vrmode', 'None'], root) if launcher else _launch(exe, root)
@@ -168,6 +169,10 @@ def _run_export(root, exe, req, say, launcher, timeout):
                 proc.wait(15)
             except Exception:
                 proc.kill()
+        # Never leave a request behind: VaM started normally later must not run it again.
+        for stale in ('request.json', 'alive.txt'):
+            try: (auto / stale).unlink(missing_ok=True)
+            except OSError: pass
 
 
 def _launch(exe, root):

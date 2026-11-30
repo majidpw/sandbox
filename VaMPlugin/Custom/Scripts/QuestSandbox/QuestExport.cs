@@ -258,6 +258,14 @@ namespace QuestSandbox
             string rid = r != null ? (string)r["id"] : null;
             if (r == null || string.IsNullOrEmpty(rid) || handled.Contains(rid)) { busy = false; return; }
             handled.Add(rid);
+            // Only a request the converter wrote moments ago is run. A leftover request from an earlier
+            // conversion must never export again and quit VaM when the user starts VaM normally.
+            double created, now = (System.DateTime.UtcNow - new System.DateTime(1970, 1, 1, 0, 0, 0, System.DateTimeKind.Utc)).TotalSeconds;
+            if (r["created"] == null || !double.TryParse((string)r["created"], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out created) || now - created > 600 || created - now > 120)
+            {
+                SuperController.LogMessage("QuestExport: ignored an old export request (" + rid + "); VaM keeps running normally.");
+                busy = false; return;
+            }
             host.StartCoroutine(Run(r));
         }
 

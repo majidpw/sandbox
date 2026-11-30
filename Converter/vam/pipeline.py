@@ -23,7 +23,7 @@ from .morphs import load_morph, read_vmb, read_vmi, resolve_values, apply_morphs
 from .vamfs import VaMFileSystem, ResolveError
 
 HERE = pathlib.Path(getattr(sys, '_MEIPASS', pathlib.Path(__file__).resolve().parent.parent))
-CONVERTER_VERSION = '0.7.0'
+CONVERTER_VERSION = '0.7.1'
 QUEST_TRIANGLE_BUDGET = 300000
 MORPH_LIMIT = {'quest': 16, 'high': 64}
 

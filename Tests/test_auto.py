@@ -127,6 +127,9 @@ class AutoModeTest(unittest.TestCase):
         self.assertTrue(req['preset'].endswith('Appearance/QuestSandbox/Sample.vap'))   # preset preferred over scene
         self.assertTrue(any((self.root / p).is_file() for p in auto.SESSION_DEFAULTS))
         self.assertIn('Automatic mode', pathlib.Path(r['output'] + '.report.md').read_text())
+        # No request is left behind: VaM started normally later must not export again and quit.
+        self.assertFalse((self.root / auto.AUTO_DIR / 'request.json').exists())
+        self.assertIn('created', req)
 
     def test_browser_renamed_var_is_fixed(self):
         bad = self.root / 'AddonPackages' / 'QuestSandbox.SampleCharacter.1(1).var'
