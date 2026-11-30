@@ -128,6 +128,16 @@ class Adb:
         self.run('shell', f"rm -f '{REMOTE}/{name}'")
         return {'deleted': f'{REMOTE}/{name}'}
 
+    def save_log(self, out=None):
+        """Saves the app's recent Unity log lines (errors, exceptions, XR start-up) from the headset."""
+        self.require_device()
+        text = self.run('logcat', '-d', '-v', 'time', '-s', 'Unity:V', 'OpenXR:V', 'AndroidRuntime:E', 'CRASH:V', timeout=60)
+        out = pathlib.Path(out or (pathlib.Path.home() / 'Desktop' / 'QuestSandbox-headset-log.txt'))
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding='utf-8', errors='replace')
+        errors = sum(1 for line in text.splitlines() if 'Exception' in line or ' E/' in line)
+        return {'saved': str(out), 'lines': len(text.splitlines()), 'error_lines': errors}
+
     def install(self, apk):
         apk = pathlib.Path(apk)
         if apk.suffix.lower() != '.apk' or not apk.is_file():
@@ -144,6 +154,7 @@ def cli(argv, command=None):
     a = s.add_parser('push'); a.add_argument('files', nargs='+'); a.add_argument('--kind', choices=list(KINDS), default='character')
     d = s.add_parser('delete'); d.add_argument('name')
     i = s.add_parser('install'); i.add_argument('apk')
+    g = s.add_parser('log', help='save the app log from the headset (open the app first)'); g.add_argument('--out')
     args = p.parse_args(argv)
     try:
         adb = Adb(args.adb, args.serial, command)
@@ -162,6 +173,8 @@ def cli(argv, command=None):
             print('In the headset: Refresh, then Next/Previous and Load GLB.')
         elif args.cmd == 'delete':
             print(adb.delete(args.name))
+        elif args.cmd == 'log':
+            print(adb.save_log(args.out))
         elif args.cmd == 'install':
             print(adb.install(args.apk))
         return 0
@@ -197,6 +210,7 @@ def gui():
                                ('Send hair…', 'hair', [('Binary glTF', '*.glb')]), ('Send overlay…', 'overlay', [('PNG overlay', '*.png')])]:
         ttk.Button(bar, text=label, command=lambda k=kind, t=types: [task(lambda a, f=f: a.push(f, k)) for f in filedialog.askopenfilenames(filetypes=t)]).pack(side='left', padx=(0, 8))
     ttk.Button(bar, text='List headset models', command=lambda: task(lambda a: a.list_models())).pack(side='left', padx=(0, 8))
+    ttk.Button(bar, text='Save headset log', command=lambda: task(lambda a: a.save_log())).pack(side='left', padx=(0, 8))
     ttk.Button(bar, text='Install APK…', command=lambda: (lambda f: f and task(lambda a: a.install(f)))(filedialog.askopenfilename(filetypes=[('Android package', '*.apk')]))).pack(side='left')
     log.pack(fill='both', expand=True)
     write(f'adb: {find_adb() or "not found - install Android platform-tools or SideQuest"}')

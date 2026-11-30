@@ -51,7 +51,7 @@ public sealed class SandboxApp:MonoBehaviour {
         if(status){
             string handState=$"L:{HandState(hands[0])} R:{HandState(hands[1])}";
             string physics=mode switch{PhysicsMode.Static=>"OFF",PhysicsMode.PoseSprings=>"POSE",PhysicsMode.ActiveRagdoll=>"ACTIVE",_=>"RAGDOLL"};
-            status.text=Visuals.Wrap($"{(passthrough?"MR":"Opaque")} | Physics {physics} | {1f/Mathf.Max(.001f,avgFrame):F0} fps (min {1f/Mathf.Max(.001f,worstFrame):F0}) | {perf.Status()} | {handState}\n{(files.Length>0?$"{Path.GetFileName(files[index])} ({index+1}/{files.Length})":"No GLB in "+models.Folder)}{(libraryError!=null?"\n"+libraryError:"")} | page: {page}\n{(room.Touching?"Touch the floor…":message)}",64);
+            status.text=Visuals.Wrap($"{(passthrough?"MR":"Opaque")} | Physics {physics} | {1f/Mathf.Max(.001f,avgFrame):F0} fps (min {1f/Mathf.Max(.001f,worstFrame):F0}) | {perf.Status()} | {handState}\n{(files.Length>0?$"{Path.GetFileName(files[index])} ({index+1}/{files.Length})":"No GLB in "+models.Folder)}{(libraryError!=null?"\n"+libraryError:"")} | page: {page}\n{(room.Touching?"Touch the floor…":message)}\n{Diagnostics()}",64);
         }
     }
     // Controller sticks: left = move forward/back (and sideways) relative to where you look,
@@ -74,6 +74,21 @@ public sealed class SandboxApp:MonoBehaviour {
         t.position+=delta;if(yaw!=0)t.RotateAround(t.position,Vector3.up,yaw);
     }
     static string HandState(HandContacts h)=>!h?"-":h.Tracked?"hand":h.ControllerActive?"ctrl":"-";
+    // In-headset diagnostics: the last error/exception (any script) is shown on the status line, since
+    // a failing Start/Update otherwise just leaves a static menu with no visible cause.
+    static string lastError;static int errorCount;
+    void OnEnable(){Application.logMessageReceived+=OnLog;}
+    void OnDisable(){Application.logMessageReceived-=OnLog;}
+    static void OnLog(string text,string stack,LogType type){
+        if(type!=LogType.Error&&type!=LogType.Exception&&type!=LogType.Assert)return;
+        errorCount++;var first=string.IsNullOrEmpty(stack)?"":stack.Split('\n')[0];
+        lastError=(text.Length>140?text.Substring(0,140):text)+(first.Length>0?" @ "+(first.Length>90?first.Substring(0,90):first):"");
+    }
+    static string Diagnostics(){
+        var l=InputDevices.GetDeviceAtXRNode(XRNode.LeftHand);var r=InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
+        string dev=$"devices L:{(l.isValid?l.name:"none")} R:{(r.isValid?r.name:"none")}";
+        return errorCount==0?dev:$"{dev}\nERRORS {errorCount}: {lastError}";
+    }
     Vector3? LowestHandPoint(){Vector3? best=null;foreach(var h in hands){var p=h?h.LowestPoint():null;if(p.HasValue&&(!best.HasValue||p.Value.y<best.Value.y))best=p;}return best;}
     void OnFloorChanged(float y){
         // Static characters are re-grounded immediately; physics characters need a reload (never teleported).
