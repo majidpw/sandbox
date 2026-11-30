@@ -14,11 +14,28 @@ public sealed class LocalModels : MonoBehaviour {
     public string OverlayFolder=>Path.Combine(Folder,"Overlays");
     public string CurrentPath {get;private set;}
     readonly System.Collections.Generic.List<GltfImport> attachmentImporters=new System.Collections.Generic.List<GltfImport>();
-    public string[] ListIn(string folder){Directory.CreateDirectory(folder);return Directory.GetFiles(folder,"*.glb").OrderBy(f=>f,StringComparer.OrdinalIgnoreCase).ToArray();}
+    public string[] ListIn(string folder)=>Glbs(folder);
     public GameObject Current {get;private set;}
     GltfImport importer;
     public bool Busy {get;private set;}
-    public string[] List(){Directory.CreateDirectory(Folder);var sample=Path.Combine(Folder,"Robot.glb");if(!File.Exists(sample)){var asset=Resources.Load<TextAsset>("Robot");if(asset)File.WriteAllBytes(sample,asset.bytes);}return Directory.GetFiles(Folder,"*.glb").OrderBy(f=>f,StringComparer.OrdinalIgnoreCase).ToArray();}
+    // Last library problem (folder not readable, sample not writable), shown on the status line.
+    public string LastError {get;private set;}
+    // Never throws: a failure to extract the sample must not hide GLBs that the transfer tool pushed.
+    public string[] List(){
+        LastError=null;
+        try{Directory.CreateDirectory(Folder);}catch(Exception e){LastError=$"Cannot create {Folder}: {e.Message}";}
+        try{var sample=Path.Combine(Folder,"Robot.glb");if(!File.Exists(sample)){var asset=Resources.Load<TextAsset>("Robot");if(asset)File.WriteAllBytes(sample,asset.bytes);}}
+        catch(Exception e){LastError=$"Sample robot not written: {e.Message}";}
+        return Glbs(Folder);
+    }
+    // Case-insensitive (.glb/.GLB): Android file systems are case-sensitive, GetFiles("*.glb") is not portable.
+    string[] Glbs(string folder){
+        try{
+            if(!Directory.Exists(folder))Directory.CreateDirectory(folder);
+            return Directory.EnumerateFiles(folder).Where(f=>string.Equals(Path.GetExtension(f),".glb",StringComparison.OrdinalIgnoreCase))
+                .OrderBy(f=>f,StringComparer.OrdinalIgnoreCase).ToArray();
+        }catch(Exception e){LastError=$"Cannot read {folder}: {e.Message}";return new string[0];}
+    }
     // Accept self-contained binary glTF only: no external URI, executable content or remote asset fetch.
     public static void Check(byte[] bytes){
         if(bytes.Length<20 || BitConverter.ToUInt32(bytes,0)!=0x46546C67 || BitConverter.ToUInt32(bytes,4)!=2 || BitConverter.ToUInt32(bytes,8)!=bytes.Length)throw new InvalidDataException("Invalid GLB v2 header");

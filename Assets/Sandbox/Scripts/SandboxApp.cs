@@ -47,10 +47,11 @@ public sealed class SandboxApp:MonoBehaviour {
         var controller=InputDevices.GetDeviceAtXRNode(XRNode.LeftHand);controller.TryGetFeatureValue(CommonUsages.menuButton,out bool menu);if(menu&&!lastMenu)RecenterPanel();lastMenu=menu;
         MoveWithSticks();
         if(Time.unscaledTime>originCheck){originCheck=Time.unscaledTime+2;inputs.Clear();SubsystemManager.GetSubsystems(inputs);foreach(var sub in inputs)if(sub.running&&sub.GetTrackingOriginMode()!=TrackingOriginModeFlags.Floor)sub.TrySetTrackingOriginMode(TrackingOriginModeFlags.Floor);}
+        if(Time.unscaledTime>nextScan){nextScan=Time.unscaledTime+3;if(!models.Busy)Refresh();}
         if(status){
             string handState=$"L:{HandState(hands[0])} R:{HandState(hands[1])}";
             string physics=mode switch{PhysicsMode.Static=>"OFF",PhysicsMode.PoseSprings=>"POSE",PhysicsMode.ActiveRagdoll=>"ACTIVE",_=>"RAGDOLL"};
-            status.text=Visuals.Wrap($"{(passthrough?"MR":"Opaque")} | Physics {physics} | {1f/Mathf.Max(.001f,avgFrame):F0} fps (min {1f/Mathf.Max(.001f,worstFrame):F0}) | {perf.Status()} | {handState}\n{(files.Length>0?Path.GetFileName(files[index]):"No GLB in Models folder")} | page: {page}\n{(room.Touching?"Touch the floor…":message)}",64);
+            status.text=Visuals.Wrap($"{(passthrough?"MR":"Opaque")} | Physics {physics} | {1f/Mathf.Max(.001f,avgFrame):F0} fps (min {1f/Mathf.Max(.001f,worstFrame):F0}) | {perf.Status()} | {handState}\n{(files.Length>0?$"{Path.GetFileName(files[index])} ({index+1}/{files.Length})":"No GLB in "+models.Folder)}{(libraryError!=null?"\n"+libraryError:"")} | page: {page}\n{(room.Touching?"Touch the floor…":message)}",64);
         }
     }
     // Controller sticks: left = move forward/back (and sideways) relative to where you look,
@@ -84,7 +85,16 @@ public sealed class SandboxApp:MonoBehaviour {
     }
 
     Vector3 Ahead(float d){var v=cam.transform.forward;v.y=0;if(v.sqrMagnitude<.001f)v=Vector3.forward;return cam.transform.position+v.normalized*d;}
-    void Refresh(){try{files=models.List();index=Mathf.Clamp(index,0,Mathf.Max(0,files.Length-1));}catch(System.Exception e){message=e.Message;}}
+    // Rescans the library and keeps the current selection by file name, so GLBs pushed while the app
+    // is running show up without a restart. Library errors stay visible on the status line.
+    void Refresh(){
+        string selected=files!=null&&files.Length>0?Path.GetFileName(files[Mathf.Clamp(index,0,files.Length-1)]):null;
+        try{files=models.List();}catch(System.Exception e){files=new string[0];libraryError=e.Message;return;}
+        libraryError=models.LastError;
+        int i=selected==null?-1:System.Array.FindIndex(files,f=>Path.GetFileName(f)==selected);
+        index=i>=0?i:Mathf.Clamp(index,0,Mathf.Max(0,files.Length-1));
+    }
+    string libraryError;float nextScan;
 
     void CreatePanel(){
         panel=new GameObject("Control panel");panel.transform.position=new Vector3(0,1.35f,.8f);panel.transform.rotation=Quaternion.identity;

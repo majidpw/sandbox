@@ -8,6 +8,8 @@ namespace QuestSandbox {
 // 15 phalanx capsules + 5 fingertip spheres + palm sphere per hand.
 // Pinch (thumb-index) or whole-hand grip grabs the nearest dynamic body with a FixedJoint.
 // Controller fallback: grip grabs, trigger selects buttons with a ray.
+// Visible pointer ray (controller always, hand when aiming at a menu button): pinch or trigger presses
+// the highlighted button.
 public sealed class HandContacts : MonoBehaviour {
     static readonly XRHandJointID[] joints = { XRHandJointID.Palm, XRHandJointID.Wrist,
         XRHandJointID.ThumbMetacarpal, XRHandJointID.ThumbProximal, XRHandJointID.ThumbDistal, XRHandJointID.ThumbTip,
@@ -39,6 +41,7 @@ public sealed class HandContacts : MonoBehaviour {
     readonly Collider[] nearby = new Collider[32];
     readonly Vector3[] velocityHistory = new Vector3[6]; int velocityIndex;
     Rigidbody anchor; FixedJoint held; Rigidbody grabbed; Collider[] grabbedColliders;
+    LineRenderer ray; Transform rayDot; WorldButton hover;
     bool wasGrabbing, tracked, lastTrigger, proxiesVisible = true; Vector3 targetPoint, lastAnchorPos; Quaternion targetRotation;
 
     void Start() {
@@ -49,6 +52,49 @@ public sealed class HandContacts : MonoBehaviour {
         AddProxy(PrimitiveType.Sphere, -1, 0, color);
         var a = new GameObject("Grab anchor"); a.transform.SetParent(transform, false);
         anchor = a.AddComponent<Rigidbody>(); anchor.isKinematic = true; anchor.useGravity = false;
+        var r = new GameObject((left ? "L" : "R") + " pointer"); r.transform.SetParent(transform, false);
+        ray = r.AddComponent<LineRenderer>(); ray.positionCount = 2; ray.useWorldSpace = true;
+        ray.startWidth = .004f; ray.endWidth = .0015f; ray.sharedMaterial = Visuals.Unlit(Color.white);
+        ray.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; ray.receiveShadows = false; ray.enabled = false;
+        var dot = GameObject.CreatePrimitive(PrimitiveType.Sphere); dot.name = "Pointer dot"; Destroy(dot.GetComponent<Collider>());
+        dot.transform.SetParent(transform, false); dot.transform.localScale = Vector3.one * .012f; Visuals.Paint(dot, color, false);
+        rayDot = dot.transform; dot.SetActive(false);
+    }
+
+    static readonly InputFeatureUsage<Vector3> PointerPosition = new InputFeatureUsage<Vector3>("PointerPosition");
+    static readonly InputFeatureUsage<Quaternion> PointerRotation = new InputFeatureUsage<Quaternion>("PointerRotation");
+
+    // Ray origin/direction for this frame. Controller: the OpenXR aim pose when exposed, else the grip
+    // pose. Hand: from the pinch point, along an estimated shoulder->hand line (stable while pinching).
+    bool PointerRay(InputDevice device, out Ray r) {
+        r = default;
+        if (ControllerActive) {
+            if (device.TryGetFeatureValue(PointerPosition, out var pp) && device.TryGetFeatureValue(PointerRotation, out var pr) && pr != new Quaternion(0, 0, 0, 0)) {
+                var w = World(new Pose(pp, pr)); r = new Ray(w.position, w.rotation * Vector3.forward);
+            } else r = new Ray(poses[0].position, poses[0].rotation * Vector3.forward);
+            return true;
+        }
+        if (!tracked || !valid[5] || !valid[7] || !Camera.main) return false;
+        var head = Camera.main.transform;
+        var shoulder = head.position + Vector3.down * .17f + head.right * (left ? -.17f : .17f);
+        var origin = Vector3.Lerp(poses[5].position, poses[7].position, .5f);
+        var dir = origin - shoulder; if (dir.sqrMagnitude < 1e-4f) return false;
+        r = new Ray(origin, dir.normalized); return true;
+    }
+
+    void UpdatePointer(InputDevice device) {
+        WorldButton target = null; bool show = false; Vector3 end = Vector3.zero;
+        if (PointerRay(device, out var r)) {
+            bool hit = Physics.Raycast(r, out var h, 3f, ~(1 << HandLayer), QueryTriggerInteraction.Collide);
+            if (hit) target = h.collider.GetComponentInParent<WorldButton>();
+            // Controllers always show the ray; hands only while aiming at a button (no clutter while touching things).
+            show = ControllerActive || target;
+            end = hit ? h.point : r.origin + r.direction * 1.2f;
+            if (show) { ray.SetPosition(0, r.origin); ray.SetPosition(1, end); }
+            rayDot.gameObject.SetActive(show && hit); if (hit) rayDot.position = h.point;
+        } else rayDot.gameObject.SetActive(false);
+        ray.enabled = show;
+        if (hover != target) { if (hover) hover.SetHover(false); hover = target; if (hover) hover.SetHover(true); }
     }
 
     void AddProxy(PrimitiveType type, int segment, int joint, Color color) {
@@ -89,11 +135,12 @@ public sealed class HandContacts : MonoBehaviour {
                 poses[0] = World(new Pose(pos, rot)); valid[0] = true; point = poses[0].position; rotation = poses[0].rotation;
                 device.TryGetFeatureValue(CommonUsages.grip, out float gripValue); grab = gripValue > (wasGrabbing ? .4f : .7f);
                 device.TryGetFeatureValue(CommonUsages.triggerButton, out bool trigger);
-                if (trigger && !lastTrigger && Physics.Raycast(point, rotation * Vector3.forward, out var hit, 3, ~(1 << HandLayer), QueryTriggerInteraction.Collide))
-                    hit.collider.GetComponentInParent<WorldButton>()?.Press();
+                UpdatePointer(device);
+                if (trigger && !lastTrigger && hover) hover.Press();
                 lastTrigger = trigger;
             } else lastTrigger = false;
         }
+        if (!ControllerActive) UpdatePointer(default);   // hand ray, or hides the ray when nothing is tracked
         if (grab) { targetPoint = point; targetRotation = rotation; }
         if (grab && !wasGrabbing) TryGrab(point, rotation, radius);
         if (!grab || (grabbed && !held)) Release();
@@ -119,7 +166,7 @@ public sealed class HandContacts : MonoBehaviour {
             if (rb.isKinematic && !rb.GetComponent<Grabbable>()) continue; // frozen props stay grabbable
             float d = (c.ClosestPoint(point) - point).sqrMagnitude; if (d < distance) { best = rb; distance = d; }
         }
-        if (!best) return;
+        if (!best) { if (tracked && hover) hover.Press(); return; }
         var grab = best.GetComponent<Grabbable>();
         if (grab) { grab.OnGrabbed(); grab.SnapTo(point, rotation); }
         held = anchor.gameObject.AddComponent<FixedJoint>(); held.connectedBody = best;
@@ -190,6 +237,8 @@ public sealed class HandContacts : MonoBehaviour {
         Release(); wasGrabbing = false;
         foreach (var c in proxyColliders) if (c) c.enabled = false;
         foreach (var r in proxyRenderers) if (r) r.enabled = false;
+        if (ray) ray.enabled = false; if (rayDot) rayDot.gameObject.SetActive(false);
+        if (hover) { hover.SetHover(false); hover = null; }
     }
 }
 static class GrabRegistry { public static readonly HashSet<Rigidbody> held = new(); }

@@ -158,3 +158,12 @@ python Converter/transfer.py
 ```bash
 python -m unittest discover -s Tests -v
 ```
+
+## APK signing and keeping your models
+Without the `ANDROID_KEYSTORE_*` secrets, each CI build is signed with a new random debug key. Android
+refuses to update an app signed with a different key, so installing such a build requires an
+uninstall, and uninstalling deletes `Android/data/com.localsandbox.questcharacter/files/Models`
+(your GLBs) and saved scenes. Set the four secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASS`,
+`ANDROID_KEYALIAS_NAME`, `ANDROID_KEYALIAS_PASS` once; from then on every build has the same
+signature and installs over the previous one, keeping your models. The status line shows the library
+path and any read error, and the folder is rescanned every 3 s.
