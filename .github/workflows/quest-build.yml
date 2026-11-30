@@ -9,8 +9,7 @@ name: Quest build & verify
 
 on:
   push:
-    branches: ['**']
-  pull_request:
+    branches: ['**']      # every push is built; no separate pull_request run (it rebuilt everything a second time)
   workflow_dispatch:
     inputs:
       release:
