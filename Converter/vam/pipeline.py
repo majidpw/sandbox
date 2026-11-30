@@ -285,6 +285,27 @@ class DirectInput:
         self.report['preset_textures'] = res
 
 
+def dedupe_materials(ch):
+    """VaM can hand several meshes separate Material objects with identical textures (the yen export
+    carried the full skin set twice). Merges materials whose name, settings and texture bytes match,
+    remaps submesh indices, and returns how many were removed."""
+    import hashlib
+    keep, remap, seen = [], {}, {}
+    for i, m in enumerate(ch.materials):
+        sig = (m.name, m.shader, tuple(m.color), m.gloss, m.alpha_adjust, m.render_queue,
+               tuple(sorted((k, hashlib.sha1(v).hexdigest()) for k, v in m.textures.items())))
+        if sig in seen:
+            remap[i] = seen[sig]
+        else:
+            seen[sig] = remap[i] = len(keep); keep.append(m)
+    removed = len(ch.materials) - len(keep)
+    if removed:
+        ch.materials = keep
+        for mesh in ch.meshes:
+            mesh.submeshes = [(remap.get(mi, mi) if mi >= 0 else mi, tri) for mi, tri in mesh.submeshes]
+    return removed
+
+
 # ------------------------------------------------------------------ main
 def run_blender_weights(vertices, triangles, bones, blender):
     heads, tails = wt.bone_segments(bones)
@@ -477,6 +498,10 @@ def _convert(path, out, opts, log, report):
 
     # ---- materials and textures
     log(0.6, 'Materials and textures')
+    merged = dedupe_materials(ch)
+    if merged:
+        report['warnings'].append(f'{merged} duplicate material(s) (same name, settings and textures) merged; '
+                                  'their meshes share one copy of each texture.')
     budget = tx.QUALITY[opts.mode]
     wmats, tex_report = [], []
     body_materials = {mi for mi, _ in body.submeshes}

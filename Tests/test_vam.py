@@ -208,6 +208,19 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(r['status'], 'ok', r.get('error'))
         self.assertEqual(r['validation']['max_position_roundtrip_error_m'] < 1e-4, True)
 
+    def test_duplicate_materials_are_merged(self):
+        from copy import deepcopy
+        ch = qsx.load(self.qsx)
+        n = len(ch.materials)
+        ch.materials += [deepcopy(m) for m in ch.materials]          # second identical skin set
+        extra = deepcopy(ch.body); extra.name = 'Copy'; extra.kind = 'clothing'
+        extra.base_neutral = extra.base_morphed = extra.uv_neutral = None; extra.morph_targets = []
+        extra.submeshes = [(mi + n, t) for mi, t in extra.submeshes]  # uses the duplicates
+        ch.meshes.append(extra)
+        self.assertEqual(pipeline.dedupe_materials(ch), n)
+        self.assertEqual(len(ch.materials), n)
+        self.assertEqual([mi for mi, _ in extra.submeshes], [mi for mi, _ in ch.body.submeshes])
+
     def test_unity_alias_parity(self):
         cs = (ROOT / 'Assets/Sandbox/Scripts/HumanoidMap.cs').read_text()
         block = cs[cs.index('static readonly string[][] Aliases'):cs.index('public static readonly int[] Parent')]
