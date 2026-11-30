@@ -208,7 +208,8 @@ def build_parser():
     x.add_argument('var', type=P); x.add_argument('output', type=P); x.add_argument('--vam-root', required=True)
     x.add_argument('--mode', choices=['quest', 'high'], default='quest'); x.add_argument('--texture-size', type=int, default=0, choices=[0, 512, 1024, 2048, 4096])
     x.add_argument('--no-download', action='store_true', help='do not fetch missing dependencies')
-    x.add_argument('--proxy', help='HTTP(S) proxy for Hub requests, e.g. http://host:8080 (default: system settings)')
+    from vam.hub import DEFAULT_PROXY
+    x.add_argument('--proxy', default=DEFAULT_PROXY, help=f"HTTP proxy for Hub requests (default {DEFAULT_PROXY}; --proxy '' = system settings)")
     x.add_argument('--i-am-18-and-accept-vam-hub-terms', dest='hub_consent', action='store_true',
                    help='required for Hub downloads: you confirm you are 18+ and accept the VaM Hub terms and package licenses')
     w = s.add_parser('vam-deps', help='List what a VaM preset/package references and whether it resolves locally')
@@ -235,7 +236,7 @@ def run(argv):
             from vam import pipeline
             opts = pipeline.Options(mode=args.mode, texture_size=args.texture_size, vam_root=args.vam_root,
                                     progress=lambda f, m: sys.__stderr__.write(f'[{f:4.0%}] {m}\n') if sys.__stderr__ else None)
-            r = pipeline.auto_convert(args.var, args.output, opts, hub_consent=args.hub_consent, download_dependencies=not args.no_download, proxy=args.proxy)
+            r = pipeline.auto_convert(args.var, args.output, opts, hub_consent=args.hub_consent, download_dependencies=not args.no_download, proxy=args.proxy or None)
             brief = {k: r.get(k) for k in ('status', 'error', 'output', 'warnings')}; brief['auto'] = r.get('auto'); brief['report'] = str(args.output) + '.report.md'
             return (0 if r.get('status') == 'ok' else 1), json.dumps(brief, indent=2, default=str)
         elif args.cmd == 'vam-deps':

@@ -33,6 +33,11 @@ def parse_dependency(ref):
     return m.group('c'), m.group('p'), m.group('v').lower()
 
 
+# Default proxy for Hub requests (the owner's own server). Users can clear or change it in the GUI
+# Proxy field or with vam-auto --proxy ''.
+DEFAULT_PROXY = 'http://proxy.example:8080'
+
+
 def normalize_proxy(proxy):
     """'' / None -> None; 'host:port' -> 'http://host:port'; validates scheme, host and port."""
     proxy = (proxy or '').strip()

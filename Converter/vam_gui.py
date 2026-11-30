@@ -55,7 +55,8 @@ class VaMTab(ttk.Frame):
         self.expr = tk.StringVar(value=s.get('expressions', ''))
         self.automatic = tk.BooleanVar(value=s.get('automatic', True)); self.download = tk.BooleanVar(value=s.get('download_deps', True))
         self.hub_consent = bool(s.get('hub_consent'))
-        self.proxy = tk.StringVar(value=s.get('proxy', ''))
+        from vam.hub import DEFAULT_PROXY
+        self.proxy = tk.StringVar(value=s.get('proxy', DEFAULT_PROXY))
         self.q = queue.Queue(); self.busy = False; self.photo = None; self.last = None
         self.columnconfigure(1, weight=1)
         drop = ttk.Label(self, text='Drop a VaM character here: QuestExport .qsx.json, .var, .vap or appearance .json' if dnd else

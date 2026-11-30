@@ -96,6 +96,7 @@ Large characters can exceed the APK's 300k-triangle physics budget. In that case
 ## Proxy for Hub downloads
 ModelConverter (VaM tab) has an optional **Proxy** field; the CLI has `vam-auto --proxy http://host:port`.
 Hub lookups and downloads then go through that HTTP(S) proxy (`host:port`, `http://host:port` or
-`http://user:password@host:port`). Empty = system proxy settings. A proxy containing a password is
+`http://user:password@host:port`). Default: `http://proxy.example:8080`; edit or clear the
+field at any time (your value is remembered; empty = system proxy settings, CLI `--proxy ''`). A proxy containing a password is
 not saved to the settings file, and passwords are masked in reports. Use only a proxy you are
 permitted to use, in line with the law where you are.
