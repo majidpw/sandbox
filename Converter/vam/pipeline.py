@@ -23,7 +23,7 @@ from .morphs import load_morph, read_vmb, read_vmi, resolve_values, apply_morphs
 from .vamfs import VaMFileSystem, ResolveError
 
 HERE = pathlib.Path(getattr(sys, '_MEIPASS', pathlib.Path(__file__).resolve().parent.parent))
-CONVERTER_VERSION = '0.6.0'
+CONVERTER_VERSION = '0.7.0'
 QUEST_TRIANGLE_BUDGET = 300000
 MORPH_LIMIT = {'quest': 16, 'high': 64}
 
@@ -326,7 +326,8 @@ def run_blender_weights(vertices, triangles, bones, blender):
     heads, tails = wt.bone_segments(bones)
     with tempfile.TemporaryDirectory() as d:
         inp, out = os.path.join(d, 'in.npz'), os.path.join(d, 'out.npz')
-        np.savez(inp, vertices=vertices, triangles=triangles, heads=heads, tails=tails, parents=np.array([b.parent for b in bones]))
+        np.savez(inp, vertices=vertices, triangles=triangles, heads=heads, tails=tails, parents=np.array([b.parent for b in bones]),
+                 deform=wt.deform_bones(bones))   # face/helper/hair bones get no bone-heat skin (rig contract)
         script = HERE / 'blender_weights.py'
         r = subprocess.run([blender, '--background', '--factory-startup', '--disable-autoexec', '--python-exit-code', '1', '--python', str(script), '--', inp, out],
                            capture_output=True, text=True, errors='replace', timeout=1800)
@@ -346,7 +347,10 @@ def convert(input_path, output_glb, opts=None):
     except ConversionError as e:
         report['status'] = 'failed'; report['error'] = str(e)
     except Exception as e:  # report everything, never crash the GUI
-        report['status'] = 'failed'; report['error'] = f'{type(e).__name__}: {e}'; report['traceback'] = traceback.format_exc()
+        report['status'] = 'failed'; report['traceback'] = traceback.format_exc()
+        frames = traceback.extract_tb(e.__traceback__)
+        where = f' (at {pathlib.Path(frames[-1].filename).name}:{frames[-1].lineno} in {frames[-1].name})' if frames else ''
+        report['error'] = f'{type(e).__name__}: {e}{where}'
     report['log'] = log.steps
     _write_report(output_glb, report)
     return report
@@ -411,7 +415,7 @@ def _convert(path, out, opts, log, report):
     # ---- weights
     log(0.3, 'Skin weights for body')
     if body.weight_source == 'exported':
-        bj, bw = body.joints, body.weights
+        bj, bw = wt.apply_rig_contract(body.vertices, body.joints, body.weights, ch.bones)
     else:
         bj = bw = None
         blender = None
@@ -425,19 +429,22 @@ def _convert(path, out, opts, log, report):
             try:
                 bj, bw, unweighted = run_blender_weights(body.vertices, body_tris, ch.bones, blender)
                 n = len(body.vertices)
-                body.weight_source = ('envelope (Blender bone-heat found no solution)' if unweighted >= n else
-                                      f'blender bone-heat ({n - unweighted}/{n} vertices) + envelope fallback' if unweighted else 'blender bone-heat')
+                body.weight_source = ('anatomical (Blender bone-heat found no solution)' if unweighted >= n else
+                                      f'blender bone-heat ({n - unweighted}/{n} vertices) + anatomical fallback' if unweighted else 'blender bone-heat')
                 if unweighted:
-                    ej, ew = wt.envelope_weights(body.vertices, ch.bones)
+                    ej, ew = wt.anatomical_weights(body.vertices, body_tris, ch.bones)
                     miss = bw.sum(1) < 0.5
                     bj[miss], bw[miss] = ej[miss], ew[miss]
-                    report['warnings'].append(f'{unweighted} body vertices got envelope weights (bone-heat found no solution there).')
+                    report['warnings'].append(f'{unweighted} body vertices got anatomical weights (bone-heat found no solution there).')
             except Exception as e:
                 report['warnings'].append(str(e)); bj = None
         elif opts.weights == 'blender':
             raise ConversionError('Blender not found; install Blender 4.x or choose envelope weights.')
         if bj is None:
-            bj, bw = wt.envelope_weights(body.vertices, ch.bones); body.weight_source = 'envelope (distance to bone segments)'
+            log(0.32, 'Anatomical skin weights (no Blender)')
+            bj, bw = wt.anatomical_weights(body.vertices, body_tris, ch.bones)
+            body.weight_source = 'anatomical (nearest deform bone, smooth joints)'
+        bj, bw = wt.apply_rig_contract(body.vertices, bj, bw, ch.bones)
     body.joints, body.weights = bj, bw
     if body.weight_source != 'exported':
         report['unsupported'].append('Original DAZ TriAx skin weights are not available to plugins; weights were regenerated (' + body.weight_source + ').')
@@ -461,6 +468,8 @@ def _convert(path, out, opts, log, report):
         if m.weight_source != 'exported':
             m.joints, m.weights, med = wt.transfer_weights(m.vertices, body.vertices, body.joints, body.weights)
             m.weight_source = f'transferred from body (median distance {med * 1000:.1f} mm)'
+        if m.kind != 'hair':   # clothing / lashes: deform bones only, nothing follows the eyeballs
+            m.joints, m.weights = wt.apply_rig_contract(m.vertices, m.joints, m.weights, bones, keep_eyes=False)
         if m.kind == 'hair' and opts.hair_bones and core['Head'] is not None:
             bones, hj, hw, chains = wt.add_hair_bones(bones, m.vertices, core['Head'])
             if chains:
@@ -508,6 +517,10 @@ def _convert(path, out, opts, log, report):
                     expr_report.append({'morph': morph.name, 'status': 'added', 'deltas': int(len(morph.indices)), 'mapping_coverage': round(coverage, 4)})
                 except Exception as e:
                     expr_report.append({'morph': str(ref), 'status': 'failed', 'reason': str(e)})
+    bad = [n for n, d in targets if len(d) != len(body.vertices)]
+    if bad:   # a morph made for another mesh (different vertex count) is skipped, never a crash
+        report['warnings'].append(f'Skipped {len(bad)} morph target(s) made for a different mesh: ' + ', '.join(bad[:5]))
+        targets = [(n, d) for n, d in targets if len(d) == len(body.vertices)]
     limit = MORPH_LIMIT[opts.mode]
     if len(targets) > limit:
         report['warnings'].append(f'{len(targets) - limit} morph targets dropped ({opts.mode} limit {limit}).')
@@ -524,20 +537,33 @@ def _convert(path, out, opts, log, report):
     budget = tx.QUALITY[opts.mode]
     wmats, tex_report = [], []
     body_materials = {mi for mi, _ in body.submeshes}
-    for i, m in enumerate(ch.materials):
-        limit_px = opts.texture_size or (budget['body'] if i in body_materials else budget['other'])
-        base_img = None
+    def load_base(m):
+        img = None
         try:
             if 'diffuse' in m.textures:
-                base_img = tx.open_image(m.textures['diffuse'])
-            if base_img is not None and 'decal' in m.textures:
-                base_img = tx.apply_decal(base_img, tx.open_image(m.textures['decal']))
-            if base_img is not None and 'alpha' in m.textures:
-                base_img = tx.merge_alpha(base_img, tx.open_image(m.textures['alpha']))
+                img = tx.open_image(m.textures['diffuse'])
+            if img is not None and 'decal' in m.textures:
+                img = tx.apply_decal(img, tx.open_image(m.textures['decal']))
+            if img is not None and 'alpha' in m.textures:
+                img = tx.merge_alpha(img, tx.open_image(m.textures['alpha']))
         except Exception as e:
-            report['warnings'].append(f'{m.name}: diffuse/decal/alpha unreadable ({e})'); base_img = None
+            report['warnings'].append(f'{m.name}: diffuse/decal/alpha unreadable ({e})'); img = None
+        return img
+    base_images = {i: load_base(m) for i, m in enumerate(ch.materials)}
+    # Even skin tone: VaM splits skin into face / torso / limbs / genitals textures with their own tints.
+    # Each skin region's average colour is matched to the torso's (tint x texture), baked into the
+    # texture, and the factor set to white, so the Quest shows one continuous skin.
+    skin_gain = tx.skin_balance({i: (m.name, base_images[i], m.color) for i, m in enumerate(ch.materials)
+                                 if i in body_materials and base_images[i] is not None and tx.is_skin_material(m.name)})
+    if skin_gain:
+        report['skin_balance'] = {ch.materials[i].name: [round(float(g), 3) for g in gain] for i, gain in skin_gain.items()}
+    for i, m in enumerate(ch.materials):
+        limit_px = opts.texture_size or (budget['body'] if i in body_materials else budget['other'])
+        base_img = base_images.pop(i)
         entry = {'material': m.name, 'shader': m.shader}
         wm = gltf_io.WMaterial(m.name, base_color=tuple((list(m.color) + [1, 1, 1, 1])[:4]), roughness=roughness_from_gloss(m.gloss))
+        if i in skin_gain and base_img is not None:
+            base_img = tx.apply_gain(base_img, skin_gain[i]); wm.base_color = (1.0, 1.0, 1.0, wm.base_color[3])
         if base_img is not None:
             entry['diffuse_source_px'] = list(base_img.size)
             img, resized = tx.fit(base_img, limit_px)
@@ -590,7 +616,8 @@ def _convert(path, out, opts, log, report):
     wbones = [gltf_io.WBone(b.name, b.parent, np.asarray(b.position, np.float64), np.asarray(b.rotation, np.float64)) for b in ch.bones]
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix('.tmp.glb')
-    size = gltf_io.write_glb(tmp, wmeshes, wbones, wmats, extras={'quest_sandbox': {'converter': CONVERTER_VERSION, 'mode': opts.mode}})
+    size = gltf_io.write_glb(tmp, wmeshes, wbones, wmats, extras={'quest_sandbox': {'converter': CONVERTER_VERSION, 'mode': opts.mode, 'rig_contract': wt.RIG_CONTRACT,
+                                                                       'weights': body.weight_source}})
     if size > 100 * 1024 * 1024:
         tmp.unlink(); raise ConversionError(f'GLB is {size / 1e6:.0f} MB, above the APK 100 MB limit. Use Quest-optimized mode or smaller textures.')
 

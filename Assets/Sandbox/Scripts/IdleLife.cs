@@ -17,7 +17,7 @@ public sealed class IdleLife : MonoBehaviour {
     bool staticModel; float nextBlink, blinkT = -1, nextSaccade; Vector2 saccade, saccadeTarget;
     CharacterDirection direction; RagdollController rag;
     readonly Quaternion[] applied = new Quaternion[HumanoidMap.BodyCount];
-    bool cleared; float seed, nextGlance, glanceEnd; Vector2 glance, glanceNow;
+    bool cleared; float seed, nextGlance, glanceEnd; Vector2 glance, glanceNow, glanceTarget;
 
     void Start() {
         map = HumanoidMap.Build(gameObject);
@@ -65,7 +65,10 @@ public sealed class IdleLife : MonoBehaviour {
         if (gazeFree && (leftEye || rightEye)) {
             if (t >= nextSaccade) { saccadeTarget = Random.insideUnitCircle * 4f; nextSaccade = t + Random.Range(.6f, 2.2f); }
             saccade = Vector2.Lerp(saccade, saccadeTarget, 1 - Mathf.Exp(-25f * Time.deltaTime));
-            var q = Quaternion.Euler(saccade.y, saccade.x, 0);
+            // Eyes lead a gaze shift, the head follows (head-eye coordination): the eyes jump to the new
+            // target at once and recentre as the slower head catches up.
+            var lead = Vector2.ClampMagnitude(glanceTarget - glanceNow, 12f);
+            var q = Quaternion.Euler(saccade.y + lead.y * .8f, saccade.x + lead.x * .8f, 0);
             if (leftEye) leftEye.localRotation = leftRest * q;
             if (rightEye) rightEye.localRotation = rightRest * q;
         }
@@ -77,7 +80,10 @@ public sealed class IdleLife : MonoBehaviour {
 
     void BodyIdle(float t, float breathe) {
         bool gazeFree = !direction || direction.Gaze == CharacterDirection.GazeMode.Neutral;
-        if (t >= nextGlance) { glance = new Vector2(Random.Range(-25f, 25f), Random.Range(-8f, 6f)); glanceEnd = t + Random.Range(1.2f, 2.5f); nextGlance = t + Random.Range(5f, 11f); }
+        if (t >= nextGlance) {
+            glance = new Vector2(Random.Range(-25f, 25f), Random.Range(-8f, 6f)); glanceEnd = t + Random.Range(1.2f, 2.5f); nextGlance = t + Random.Range(5f, 11f);
+            if (blink.Count > 0 && blinkT < 0 && Random.value < .6f) blinkT = 0;   // people often blink with a large gaze shift
+        }
         var g = t < glanceEnd ? glance : Vector2.zero;
         // A hand coming close to the face draws a look (bounded, eased; gaze modes still take priority).
         var head = map != null ? map[Body.Head] : null;
@@ -91,6 +97,7 @@ public sealed class IdleLife : MonoBehaviour {
                 if (local.z > -.05f) g = new Vector2(yaw, pitch);
             }
         }
+        glanceTarget = g;
         glanceNow = Vector2.Lerp(glanceNow, g, 1 - Mathf.Exp(-2.5f * Time.deltaTime));
         float slow = t * .08f, mid = t * .23f, fast = t * .5f;
         // Weight shift: the body sways over one leg, that knee straightens and the other bends a little.

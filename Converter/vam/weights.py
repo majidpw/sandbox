@@ -208,11 +208,17 @@ def add_hair_bones(bones, hair_vertices, head_index, sectors=8, segments=3, min_
     return new_bones, j, w, created
 
 
-# ------------------------------------------------------------------ anatomical weights (no Blender)
+# ------------------------------------------------------------------ rig contract (shared with the Quest app)
+# RIG_CONTRACT 1 = the body mesh is skinned only to deform bones (deform_bones), except eyeball
+# vertices (within EYE_RADIUS of an eye bone) which follow that eye; skin tone balanced across regions.
+# GLBs carry asset.extras.quest_sandbox.rig_contract; the Quest app (LocalModels.RigContract) asks for a
+# re-conversion when a file is older. Tests/test_rig_contract.py checks both sides.
+RIG_CONTRACT = 1
+EYE_RADIUS = 0.016
 # Matched at the START of the bone name after an optional l/r side letter (so "lForeArm" is not "ear").
-NON_DEFORM = ('eye', 'jaw', 'tongue', 'brow', 'lip', 'cheek', 'nose', 'nostril', 'ear', 'lid', 'lash', 'teeth', 'mouth', 'chin',
+NON_DEFORM = ('eye', 'jaw', 'lowerjaw', 'upperjaw', 'tongue', 'brow', 'lip', 'cheek', 'nose', 'nostril', 'ear', 'lid', 'lash', 'teeth', 'mouth', 'chin',
               'pect', 'breast', 'nipple', 'areola', 'glute', 'labia', 'gen', 'anus', 'squint', 'smile', 'mid_brow', 'center_brow')
-NON_DEFORM_ANYWHERE = ('hair', 'physics', 'jiggle', 'collider')
+NON_DEFORM_ANYWHERE = ('hair', 'ponytail', 'braid', 'pigtail', 'fringe', 'physics', 'jiggle', 'collider')
 
 
 def deform_bones(bones):
@@ -226,6 +232,54 @@ def deform_bones(bones):
         stem = stem.lstrip('_ ')
         keep.append(not (any(stem.startswith(k) for k in NON_DEFORM) or any(k in n for k in NON_DEFORM_ANYWHERE)))
     return np.array(keep, bool)
+
+
+def is_eye_bone(name):
+    """lEye / rEye / LeftEye / eye_L / Eye.R ...: the eyeball bones (not eyelids or brows)."""
+    n = ''.join(ch for ch in name.split(':')[-1].lower() if ch.isalnum())
+    return n in ('leye', 'reye', 'lefteye', 'righteye', 'eyel', 'eyer', 'eyeleft', 'eyeright', 'lefteyeball', 'righteyeball')
+
+
+def deform_parents(bones, deform=None):
+    """Nearest deform ancestor of every bone (itself if it deforms; -1 if none)."""
+    deform = deform_bones(bones) if deform is None else deform
+    out = []
+    for i, b in enumerate(bones):
+        p = i
+        while p >= 0 and not deform[p]:
+            p = bones[p].parent
+        out.append(p)
+    return np.array(out, np.int64)
+
+
+def weld_ids(vertices, cell=1e-5):
+    """Same id for vertices at the same position (UV / normal seams), so smoothing never splits a seam."""
+    q = np.round(np.asarray(vertices, np.float64) / cell).astype(np.int64)
+    _, inv = np.unique(q, axis=0, return_inverse=True)
+    return inv.ravel()
+
+
+def apply_rig_contract(vertices, joints, weights, bones, keep_eyes=True):
+    """Moves every weight on a non-deform bone to its nearest deform ancestor (eyes -> head,
+    breast/glute helpers -> chest/pelvis, hair -> head ...). With keep_eyes, eyeball vertices
+    (within EYE_RADIUS of an eye bone) follow that eye fully. Returns new (joints, weights)."""
+    deform = deform_bones(bones)
+    target = deform_parents(bones, deform)
+    j = np.asarray(joints, np.int64); w = np.asarray(weights, np.float32)
+    rows = [dict() for _ in range(len(j))]
+    for k in range(j.shape[1]):
+        tj = target[j[:, k]]
+        for r in np.nonzero(w[:, k] > 0)[0]:
+            t = int(tj[r]) if tj[r] >= 0 else int(j[r, k])
+            rows[r][t] = rows[r].get(t, 0.0) + float(w[r, k])
+    if keep_eyes:
+        v = np.asarray(vertices, np.float64)
+        for i, b in enumerate(bones):
+            if is_eye_bone(b.name):
+                near = np.linalg.norm(v - np.asarray(b.position, np.float64), axis=1) < EYE_RADIUS
+                for r in np.nonzero(near)[0]:
+                    rows[r] = {i: 1.0}
+    return normalize_top4(rows)
 
 
 def anatomical_weights(vertices, triangles, bones, joint_zone=.045, smooth_iters=4):
@@ -281,14 +335,19 @@ def anatomical_weights(vertices, triangles, bones, joint_zone=.045, smooth_iters
                 W[r, c] = 1 - f; W[r, col[kid]] += f
     tri = np.asarray(triangles, np.int64).reshape(-1, 3)
     if len(tri) and smooth_iters:
-        e = np.concatenate([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]])
+        wid = weld_ids(v); nw = int(wid.max()) + 1
+        cnt = np.bincount(wid, minlength=nw).astype(np.float32)[:, None]
+        G = np.zeros((nw, W.shape[1]), np.float32); np.add.at(G, wid, W); G /= cnt     # welded weights
+        e = wid[np.concatenate([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]])]
+        e = e[e[:, 0] != e[:, 1]]
         e = np.unique(np.sort(e, 1), axis=0)
-        deg = np.bincount(e.ravel(), minlength=len(v)).astype(np.float32)[:, None]
+        deg = np.bincount(e.ravel(), minlength=nw).astype(np.float32)[:, None]
+        has = deg[:, 0] > 0
         for _ in range(smooth_iters):
-            S = np.zeros_like(W)
-            np.add.at(S, e[:, 0], W[e[:, 1]]); np.add.at(S, e[:, 1], W[e[:, 0]])
-            has = deg[:, 0] > 0
-            W[has] = .5 * W[has] + .5 * S[has] / deg[has]
+            S = np.zeros_like(G)
+            np.add.at(S, e[:, 0], G[e[:, 1]]); np.add.at(S, e[:, 1], G[e[:, 0]])
+            G[has] = .5 * G[has] + .5 * S[has] / deg[has]
+        W = G[wid]
     top = np.argsort(-W, 1)[:, :MAX_INFLUENCES]
     tw = np.take_along_axis(W, top, 1)
     tw[tw < .01] = 0

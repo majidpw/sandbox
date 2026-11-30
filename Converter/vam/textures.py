@@ -62,3 +62,59 @@ def encode(img, kind):
 def solid(color, size=4):
     c = tuple(int(max(0, min(1, x)) * 255) for x in (list(color) + [1, 1, 1, 1])[:4])
     return Image.new('RGBA', (size, size), c)
+
+
+# ------------------------------------------------------------------ even skin tone across regions
+SKIN_EXCLUDED = ('eye', 'iris', 'pupil', 'sclera', 'cornea', 'tear', 'lacrimal', 'lash', 'brow', 'teeth', 'gum',
+                 'tongue', 'mouth', 'nail', 'reflection', 'hair', 'cloth')
+
+
+def is_skin_material(name):
+    """Body-mesh materials that are skin (face, torso, limbs, lips, ears, genitals ...). Same exclusions
+    as the Quest app's SkinShading.Excluded."""
+    n = (name or '').lower()
+    return not any(x in n for x in SKIN_EXCLUDED)
+
+
+def mean_skin_color(img):
+    """Average RGB (0..1, sRGB) of the opaque, non-background texels of a skin texture."""
+    import numpy as np
+    small = img.convert('RGBA').resize((64, 64), Image.BILINEAR)
+    a = np.asarray(small, np.float32) / 255.0
+    rgb, alpha = a[..., :3], a[..., 3]
+    lum = rgb @ np.array([.299, .587, .114], np.float32)
+    sel = (alpha > .5) & (lum > .06)
+    if sel.sum() < 16:
+        return None
+    return rgb[sel].mean(0)
+
+
+def skin_balance(regions, lo=.75, hi=1.3):
+    """regions: {index: (material name, PIL image, colour tint)}. Returns {index: (gr, gg, gb)} gains to
+    bake into each texture (the material factor then becomes white) so every region's tinted average
+    colour matches the torso's (or the largest region's). Gains are bounded to [lo, hi]."""
+    import numpy as np
+    raw, eff = {}, {}
+    for i, (name, img, color) in regions.items():
+        m = mean_skin_color(img)
+        if m is None:
+            continue
+        c3 = np.clip(np.asarray((list(color) + [1, 1, 1])[:3], np.float32), 0, 2)
+        raw[i], eff[i] = m, m * c3
+    if not raw:
+        return {}
+    ref = next((i for i in raw if any(k in regions[i][0].lower() for k in ('torso', 'body'))), None)
+    if ref is None:
+        ref = max(raw, key=lambda i: regions[i][1].size[0] * regions[i][1].size[1])
+    target = eff[ref]
+    return {i: tuple(float(g) for g in np.clip(target / np.maximum(raw[i], 1e-3), lo, hi)) for i in raw}
+
+
+def apply_gain(img, gain):
+    """Multiplies RGB by per-channel gains (alpha untouched)."""
+    bands = list(img.convert('RGBA').split())
+    for c in range(3):
+        g = float(gain[c])
+        bands[c] = bands[c].point(lambda v, g=g: min(255, int(v * g + .5)))
+    out = Image.merge('RGBA', bands)
+    return out if img.mode == 'RGBA' else out.convert(img.mode if img.mode in ('RGB', 'RGBA') else 'RGB')

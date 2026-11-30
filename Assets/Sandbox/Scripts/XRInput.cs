@@ -110,6 +110,13 @@ public static class XRInput {
         return d.isValid ? d.name + " (legacy)" : "none";
     }
 
+    // Short vibration on a controller (Meta guidance: confirm every hover/selection with haptics + sound).
+    public static void Haptic(bool isLeft, float amplitude, float seconds) {
+        var d = Legacy(isLeft);
+        if (d.isValid && d.TryGetHapticCapabilities(out HapticCapabilities caps) && caps.supportsImpulse)
+            d.SendHapticImpulse(0, Mathf.Clamp01(amplitude), Mathf.Max(.005f, seconds));
+    }
+
     static bool Valid(Quaternion q) => q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w > .5f;
 }
 }

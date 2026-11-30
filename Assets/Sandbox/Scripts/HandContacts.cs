@@ -39,6 +39,14 @@ public sealed class HandContacts : MonoBehaviour {
         if (tracked) { foreach (int t in tips) if (valid[t]) into.Add(poses[t].position); }
         else if (ControllerActive && valid[0]) into.Add(poses[0].position + poses[0].rotation * new Vector3(0, -.01f, .055f));
     }
+    // A grabbable prop within reach of this hand/controller (the character grab must not start then).
+    public bool PropNear(float radius = .12f) {
+        var p = PalmPosition; if (!p.HasValue) return false;
+        int n = Physics.OverlapSphereNonAlloc(p.Value, radius, nearby, ~(1 << HandLayer), QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < n; i++) { var rb = nearby[i].attachedRigidbody; if (rb && (!rb.isKinematic || rb.GetComponent<Grabbable>()) && !IsCharacterBody(rb)) return true; }
+        return false;
+    }
+    static bool IsCharacterBody(Rigidbody rb) => rb.GetComponentInParent<RagdollController>() != null || rb.GetComponentInParent<IdleLife>() != null;
     public Vector3? PalmPosition => tracked && valid[0] ? poses[0].position : ControllerActive ? poses[0].position : (Vector3?)null;
 
     readonly List<XRHandSubsystem> subsystems = new();
@@ -116,7 +124,7 @@ public sealed class HandContacts : MonoBehaviour {
             rayDot.gameObject.SetActive(show && hit); if (hit) rayDot.position = h.point;
         } else rayDot.gameObject.SetActive(false);
         ray.enabled = show;
-        if (hover != target) { if (hover) hover.SetHover(false); hover = target; if (hover) hover.SetHover(true); }
+        if (hover != target) { if (hover) hover.SetHover(false); hover = target; if (hover) { hover.SetHover(true); if (ControllerActive) XRInput.Haptic(left, .12f, .015f); } }
     }
 
     void AddProxy(PrimitiveType type, int segment, int joint, Color color) {
@@ -160,7 +168,7 @@ public sealed class HandContacts : MonoBehaviour {
                 bool trigger = XRInput.Trigger(left) > (lastTrigger ? .35f : .6f);
                 selectHeld = trigger;
                 UpdatePointer();
-                if (trigger && !lastTrigger && hover) hover.Press();
+                if (trigger && !lastTrigger && hover) { hover.Press(); XRInput.Haptic(left, .35f, .03f); }
                 lastTrigger = trigger;
             } else lastTrigger = false;
         }

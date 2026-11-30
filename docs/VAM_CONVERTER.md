@@ -147,3 +147,18 @@ Every value stays inside the morph's range with a gentle pull towards the starti
 in the VaM preset, `<Name>.quest.fit.png` (reference / before / after) and the before/after error in the report.
 Face-only changes are applied directly; body changes trigger a second VaM export so clothing follows the shape.
 How close it gets depends on the face/body morph packs installed in VaM.
+
+## 0.7.0: realistic skinning and skin tone (re-convert older models)
+- **Rig contract 1.** Body skin is bound only to deform bones (spine, neck, head, limbs, hands, feet).
+  Eye, tongue, jaw, face, breast/glute physics and hair/ponytail bones carry no body skin; only the
+  eyeball vertices (within 16 mm of an eye bone) follow the eyes. Older files bound the face to the eye
+  bones and the chest to breast/hair bones, so the face and chest tore when the eyes or hair moved.
+- **Weights.** Blender bone-heat now runs on deform bones only. Without Blender, the anatomical
+  fallback (nearest deform bone, blended only at joints, smoothed along the surface with seams welded)
+  replaces the old distance-envelope weights.
+- **Even skin tone.** Face, torso, limbs and other skin regions are colour-matched to the torso and the
+  correction is baked into the textures (report: `skin_balance`).
+- **Robustness.** Morph targets made for another mesh are skipped with a warning; error messages name
+  the file and line.
+- GLBs record `asset.extras.quest_sandbox` (`converter`, `rig_contract`, `weights`). The Quest app asks
+  you to re-convert files made by older converters.

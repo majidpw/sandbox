@@ -45,12 +45,25 @@ public sealed class LocalModels : MonoBehaviour {
         var json=JObject.Parse(Encoding.UTF8.GetString(bytes,20,(int)len).TrimEnd('\0',' '));
         foreach(var p in json.Descendants().OfType<JProperty>())if(p.Name=="uri" && !(p.Value.Type==JTokenType.String && p.Value.ToString().StartsWith("data:",StringComparison.Ordinal)))throw new InvalidDataException("External URI blocked; export a self-contained GLB.");
     }
+    // ModelConverter metadata (asset.extras.quest_sandbox): converter version and rig contract.
+    // Contract 1 (converter 0.7+) = body skin bound only to deform bones, eyes move only the eyeballs,
+    // even skin tone baked in. Older converter files may tear when the character moves: re-convert them.
+    public static (bool fromConverter,int contract,string version) ConverterInfo(byte[] bytes){
+        try{
+            uint len=BitConverter.ToUInt32(bytes,12);
+            var json=JObject.Parse(Encoding.UTF8.GetString(bytes,20,(int)len).TrimEnd('\0',' '));
+            var qs=json.SelectToken("asset.extras.quest_sandbox") as JObject;
+            if(qs==null)return (false,0,null);
+            return (true,(int?)qs["rig_contract"]??0,(string)qs["converter"]);
+        }catch(Exception){return (false,0,null);}
+    }
+    public const int RigContract=1;
     public int Triangles {get;private set;}
     public int SecondaryJoints {get;private set;}
     public async Task<string> Load(string path,Vector3 position,Quaternion rotation,PhysicsMode mode,float scale=1f){
         if(Busy)return "Import in progress"; Busy=true; GltfImport next=null;GameObject candidate=null;
         try{
-            var data=ReadValidated(path,Folder);
+            var data=ReadValidated(path,Folder);var info=ConverterInfo(data);
             next=new GltfImport(); if(!await next.LoadGltfBinary(data,null,Import))throw new InvalidDataException("glTFast could not read the file");
             candidate=new GameObject(Path.GetFileNameWithoutExtension(path));candidate.transform.SetPositionAndRotation(position,rotation);candidate.transform.localScale=Vector3.one*Mathf.Clamp(scale,SandboxSettings.MinScale,SandboxSettings.MaxScale);
             if(!await next.InstantiateMainSceneAsync(candidate.transform))throw new InvalidDataException("Scene instantiation failed");
@@ -70,6 +83,7 @@ public sealed class LocalModels : MonoBehaviour {
             if(rig){float minY=float.MaxValue;foreach(var col in candidate.GetComponentsInChildren<Collider>())minY=Mathf.Min(minY,col.bounds.min.y);
                 if(minY<position.y+.005f)rig.Lift(position.y+.005f-minY);}
             if(skinMats>0)note+=$"\nRealistic skin shading on {skinMats} material(s).";
+            if(info.fromConverter&&info.contract<RigContract)note+=$"\nMade with ModelConverter {info.version??"0.6 or older"}: re-convert it with 0.7+ for correct skin (no stretching) and an even skin tone.";
             if(dupes>0)note+=$"\nHid {dupes} duplicate body mesh(es) lying on the skin (re-convert to remove).";
             int springs=0;
             if(!overBudget){

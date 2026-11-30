@@ -13,6 +13,7 @@ argv = sys.argv[sys.argv.index('--') + 1:]
 d = np.load(argv[0])
 verts, tris = d['vertices'].tolist(), d['triangles'].tolist()
 heads, tails, parents = d['heads'], d['tails'], d['parents']
+deform = d['deform'] if 'deform' in d.files else np.ones(len(heads), bool)
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 mesh = bpy.data.meshes.new('body'); mesh.from_pydata(verts, [], tris); mesh.update()
@@ -27,7 +28,7 @@ for i in range(len(heads)):
     b.head = heads[i].tolist(); t = tails[i]
     if np.linalg.norm(t - heads[i]) < 1e-4:
         t = heads[i] + np.array([0, 0.02, 0])
-    b.tail = t.tolist(); ebones.append(b)
+    b.tail = t.tolist(); b.use_deform = bool(deform[i]); ebones.append(b)
 for i, p in enumerate(parents):
     if p >= 0:
         ebones[i].parent = ebones[int(p)]

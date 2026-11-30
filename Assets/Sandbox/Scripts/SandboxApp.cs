@@ -432,6 +432,7 @@ public sealed class SandboxApp:MonoBehaviour {
     void AfterLoad(){
         if(moveHandle)Destroy(moveHandle.gameObject);
         if(models.Current&&!models.Current.GetComponentInChildren<Rigidbody>())moveHandle=MoveHandle.Create(models.Current.transform,()=>room.FloorY);
+        if(models.Current)ContactShadow.Attach(models.Current,()=>room.FloorY);
         outfitIndex=hairIndex=accessoryIndex=0;
     }
 

@@ -1,0 +1,79 @@
+"""Rig contract shared by the converter and the Quest app: body skin only on deform bones,
+eyeball vertices follow the eye, face / breast / hair helpers carry nothing; even skin tone."""
+import pathlib, sys, unittest
+import numpy as np
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'Converter'))
+from vam import weights as wt, textures as tx  # noqa: E402
+
+
+class B:
+    def __init__(self, name, parent, pos):
+        self.name, self.parent, self.position = name, parent, np.array(pos, float)
+
+
+def skeleton():
+    return [B('hip', -1, (0, 1.0, 0)), B('chest', 0, (0, 1.3, 0)), B('neck', 1, (0, 1.5, 0)), B('head', 2, (0, 1.6, 0)),
+            B('lEye', 3, (.03, 1.68, .08)), B('lPectoral', 1, (.08, 1.3, .08)), B('Ponytail08', 3, (0, 1.6, -.1)),
+            B('tongue03', 3, (0, 1.62, .05)), B('lowerJaw', 3, (0, 1.6, .06))]
+
+
+class RigContract(unittest.TestCase):
+    def test_deform_rules(self):
+        k = dict(zip([b.name for b in skeleton()], wt.deform_bones(skeleton())))
+        self.assertTrue(k['hip'] and k['chest'] and k['head'])
+        for n in ('lEye', 'lPectoral', 'Ponytail08', 'tongue03', 'lowerJaw'):
+            self.assertFalse(k[n], n)
+        self.assertTrue(wt.deform_bones([B('lForeArm', -1, (0, 0, 0))])[0])   # "ear" inside "forearm" is not an ear
+
+    def test_contract_moves_helper_weights_to_deform_parents(self):
+        bones = skeleton()
+        v = np.array([[.03, 1.68, .085],    # on the eyeball -> lEye
+                      [0, 1.62, .09],       # face bound to the eye by bad weights -> head
+                      [.08, 1.3, .1],       # breast skin on lPectoral -> chest
+                      [0, 1.35, .1],        # chest skin bound to a hair bone -> head
+                      [0, 1.62, .05]])      # mouth on the tongue -> head
+        j = np.array([[4, 0, 0, 0], [4, 0, 0, 0], [5, 0, 0, 0], [6, 0, 0, 0], [7, 0, 0, 0]])
+        w = np.array([[1, 0, 0, 0]] * 5, np.float32)
+        j2, w2 = wt.apply_rig_contract(v, j, w, bones)
+        self.assertEqual(int(j2[0, 0]), 4)
+        self.assertEqual([int(x) for x in j2[1:, 0]], [3, 1, 3, 3])
+        np.testing.assert_allclose(w2.sum(1), 1, atol=1e-5)
+
+    def test_anatomical_weights_use_only_deform_bones(self):
+        bones = skeleton()
+        rng = np.random.default_rng(1)
+        v = np.c_[rng.uniform(-.1, .1, 400), rng.uniform(1.0, 1.7, 400), rng.uniform(-.05, .1, 400)]
+        tris = np.array([[i, i + 1, i + 2] for i in range(0, 396, 3)])
+        j, w = wt.anatomical_weights(v, tris, bones)
+        j, w = wt.apply_rig_contract(v, j, w, bones)
+        deform = wt.deform_bones(bones)
+        used = set(int(x) for x in j[w > 0])
+        self.assertTrue(all(deform[u] or bones[u].name == 'lEye' for u in used), used)
+
+    def test_weld_ids_join_seam_duplicates(self):
+        ids = wt.weld_ids(np.array([[0, 0, 0], [1, 0, 0], [0, 0, 0]], float))
+        self.assertEqual(ids[0], ids[2]); self.assertNotEqual(ids[0], ids[1])
+
+    def test_quest_app_uses_the_same_lists(self):
+        # The app reads the contract version from the GLB; the converter constant must match it.
+        src = (pathlib.Path(__file__).resolve().parents[1] / 'Assets/Sandbox/Scripts/LocalModels.cs').read_text()
+        self.assertIn(f'public const int RigContract={wt.RIG_CONTRACT};', src)
+
+
+class SkinTone(unittest.TestCase):
+    def test_regions_match_torso(self):
+        from PIL import Image
+        face = Image.new('RGB', (32, 32), (150, 100, 80)); torso = Image.new('RGB', (32, 32), (180, 130, 105))
+        g = tx.skin_balance({0: ('Face', face, (1, 1, 1, 1)), 1: ('Torso', torso, (1, 1, 1, 1))})
+        f = np.array(tx.apply_gain(face, g[0]).getpixel((0, 0))[:3]); t = np.array(tx.apply_gain(torso, g[1]).getpixel((0, 0))[:3])
+        self.assertLess(np.abs(f - t).max(), 3)
+
+    def test_non_skin_materials_are_left_alone(self):
+        for n in ('Irises', 'Eyelashes', 'Teeth', 'Fingernails', 'Cornea'):
+            self.assertFalse(tx.is_skin_material(n), n)
+        for n in ('Face', 'Torso', 'Limbs', 'Lips', 'Ears', 'Genitalia'):
+            self.assertTrue(tx.is_skin_material(n), n)
+
+
+if __name__ == '__main__':
+    unittest.main()
