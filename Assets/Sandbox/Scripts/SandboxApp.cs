@@ -39,7 +39,8 @@ public sealed class SandboxApp:MonoBehaviour {
         var floor=new GameObject("Virtual collision floor");floor.transform.position=new Vector3(0,-.06f,0);var box=floor.AddComponent<BoxCollider>();box.size=new Vector3(12,.12f,12);
         room=gameObject.AddComponent<RoomCalibration>();room.Init(root,floor.transform,LowestHandPoint,OnFloorChanged);
         propsRoot=new GameObject("Props").transform;
-        models=gameObject.AddComponent<LocalModels>();Refresh();CreatePanel();SpawnDemo();message="Touch a button or pinch near an object. Controller: grip to grab, trigger to select.";
+        models=gameObject.AddComponent<LocalModels>();
+        gameObject.AddComponent<SkinTouch>().Character=()=>models?models.Current:null;Refresh();CreatePanel();SpawnDemo();message="Touch a button or pinch near an object. Controller: grip to grab, trigger to select.";
     }
 
     void Update(){
@@ -138,7 +139,8 @@ public sealed class SandboxApp:MonoBehaviour {
             MakeButton("Light -",-.21f,-.67f,()=>message=lighting.Brighter(-.15f));MakeButton("Light +",.21f,-.67f,()=>message=lighting.Brighter(.15f));
             MakeButton("Light follows me",-.21f,-.795f,()=>message=lighting.ToggleFollow());
             MakeButton("Realistic skin",.21f,-.795f,()=>{SandboxSettings.RealisticSkin=!SandboxSettings.RealisticSkin;message="Realistic skin shading "+(SandboxSettings.RealisticSkin?"ON":"OFF")+" (applies on the next load).";});
-            MakeButton("Main menu",0,-.92f,()=>SwitchPage(Page.Main));
+            MakeButton("Soft skin touch",-.21f,-.92f,()=>{SandboxSettings.SoftTouch=!SandboxSettings.SoftTouch;message="Soft skin under your fingers "+(SandboxSettings.SoftTouch?"ON":"OFF")+(SandboxSettings.RealisticSkin?"":" (needs Realistic skin ON)");});
+            MakeButton("Main menu",.21f,-.92f,()=>SwitchPage(Page.Main));
             break;
         case Page.Appearance:
             MakeButton("Outfits…",-.21f,.08f,()=>OpenAttachmentGallery("outfit"));MakeButton("Hair…",.21f,.08f,()=>OpenAttachmentGallery("hair"));

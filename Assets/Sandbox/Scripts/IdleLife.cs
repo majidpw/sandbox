@@ -79,6 +79,18 @@ public sealed class IdleLife : MonoBehaviour {
         bool gazeFree = !direction || direction.Gaze == CharacterDirection.GazeMode.Neutral;
         if (t >= nextGlance) { glance = new Vector2(Random.Range(-25f, 25f), Random.Range(-8f, 6f)); glanceEnd = t + Random.Range(1.2f, 2.5f); nextGlance = t + Random.Range(6f, 14f); }
         var g = t < glanceEnd ? glance : Vector2.zero;
+        // A hand coming close to the face draws a look (bounded, eased; gaze modes still take priority).
+        var head = map != null ? map[Body.Head] : null;
+        if (head) {
+            Vector3? near = null; float best = .7f;
+            foreach (var h in HandContacts.All) { var p = h ? h.PalmPosition : null; if (p.HasValue) { float d = Vector3.Distance(p.Value, head.position); if (d < best) { best = d; near = p; } } }
+            if (near.HasValue) {
+                var local = transform.InverseTransformDirection(near.Value - head.position);
+                float yaw = Mathf.Clamp(Mathf.Atan2(local.x, local.z) * Mathf.Rad2Deg, -35f, 35f);
+                float pitch = Mathf.Clamp(-Mathf.Asin(Mathf.Clamp(local.normalized.y, -1f, 1f)) * Mathf.Rad2Deg, -20f, 20f);
+                if (local.z > -.05f) g = new Vector2(yaw, pitch);
+            }
+        }
         glanceNow = Vector2.Lerp(glanceNow, g, 1 - Mathf.Exp(-2.5f * Time.deltaTime));
         float slow = t * .08f, mid = t * .23f;
         Set(Body.Hips, Quaternion.Euler(N(slow, 1) * 1.2f, N(slow, 2) * 2f, N(slow, 3) * 2.2f));       // weight shift

@@ -28,6 +28,13 @@ public sealed class HandContacts : MonoBehaviour {
     public bool left;
     public bool Tracked => tracked;
     public bool ControllerActive { get; private set; }
+    public static readonly List<HandContacts> All = new();
+    void OnEnable() { if (!All.Contains(this)) All.Add(this); }
+    // Fingertip points for soft skin touch: 5 tracked fingertips, or the controller nose.
+    public void TouchPoints(List<Vector3> into) {
+        if (tracked) { foreach (int t in tips) if (valid[t]) into.Add(poses[t].position); }
+        else if (ControllerActive && valid[0]) into.Add(poses[0].position + poses[0].rotation * new Vector3(0, -.01f, .055f));
+    }
     public Vector3? PalmPosition => tracked && valid[0] ? poses[0].position : ControllerActive ? poses[0].position : (Vector3?)null;
 
     readonly List<XRHandSubsystem> subsystems = new();
@@ -231,6 +238,7 @@ public sealed class HandContacts : MonoBehaviour {
     }
 
     void OnDisable() {
+        All.Remove(this);
         Release(); wasGrabbing = false;
         foreach (var c in proxyColliders) if (c) c.enabled = false;
         foreach (var r in proxyRenderers) if (r) r.enabled = false;

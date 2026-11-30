@@ -6,6 +6,8 @@
 //  - Normalized Blinn-Phong specular from roughness with Fresnel: thin oily highlight, not a sheen.
 //  - Soft rim (velvet) term for the fine-hair/back-scatter look at grazing angles.
 //  - Receives and casts shadows (fullforwardshadows + addshadow); works with the hand-held spot lights.
+//  - Soft touch: up to 8 contact points (SkinTouch.cs) dent the skin around fingertips in the vertex
+//    stage and let it spring back with a damped wobble; normals tilt with the dent so it is lit.
 Shader "QuestSandbox/Skin" {
     Properties {
         baseColorFactor ("Base color", Color) = (1,1,1,1)
@@ -22,7 +24,7 @@ Shader "QuestSandbox/Skin" {
         Tags { "RenderType"="Opaque" "Queue"="Geometry" }
         LOD 300
         CGPROGRAM
-        #pragma surface surf Skin fullforwardshadows addshadow exclude_path:deferred exclude_path:prepass nolightmap nodynlightmap nodirlightmap nometa nofog
+        #pragma surface surf Skin vertex:vert fullforwardshadows addshadow exclude_path:deferred exclude_path:prepass nolightmap nodynlightmap nodirlightmap nometa nofog
         #pragma target 3.0
 
         sampler2D baseColorTexture;
@@ -34,6 +36,36 @@ Shader "QuestSandbox/Skin" {
         half _Wrap;
         half _SpecularStrength;
         half _Rim;
+
+        float4 _TouchPoints[8];   // xyz world position of the fingertip, w its radius
+        float4 _TouchParams[8];   // x pressing (0/1), y spread radius, z spring-back offset (m)
+        float _TouchCount;
+
+        void vert(inout appdata_full v) {
+            if (_TouchCount < 0.5) return;
+            float3 wp = mul(unity_ObjectToWorld, v.vertex).xyz;
+            float3 wn = normalize(mul((float3x3)unity_ObjectToWorld, v.normal));
+            float3 disp = 0;
+            float3 tilt = 0;
+            [loop] for (int i = 0; i < 8; i++) {
+                if (i >= _TouchCount) break;
+                float4 tp = _TouchPoints[i];
+                float4 pa = _TouchParams[i];
+                float3 toTip = tp.xyz - wp;
+                float h = dot(toTip, wn);                       // fingertip height above this bit of skin
+                float3 lat = -(toTip - h * wn);                 // from the point under the tip to this vertex
+                float lateral = length(lat);
+                float fall = 1.0 - smoothstep(0.0, pa.y, lateral);
+                fall *= step(-0.04, h) * step(h, 0.04);         // only the skin surface facing the finger
+                float press = pa.x * min(max(0.0, tp.w - h), 0.012);
+                float depth = (press + pa.z) * fall;
+                disp -= wn * depth;
+                tilt -= (lat / max(lateral, 1e-4)) * (depth / pa.y) * 2.0;   // dent walls face its centre
+            }
+            wp += disp;
+            v.vertex.xyz = mul(unity_WorldToObject, float4(wp, 1.0)).xyz;
+            v.normal = normalize(mul((float3x3)unity_WorldToObject, normalize(wn + tilt)));
+        }
 
         struct Input {
             float2 uv_baseColorTexture;
