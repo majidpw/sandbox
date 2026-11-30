@@ -16,3 +16,6 @@ Review CharacterDirection.cs and the second menu page in SandboxApp.cs. Test the
 
 ## v0.5 status
 Source completed for the features listed in README v0.5. CI (`.github/workflows/quest-build.yml`) is the build path: GameCI needs the `UNITY_LICENSE`/`UNITY_SERIAL`, `UNITY_EMAIL`, `UNITY_PASSWORD` secrets (docs/INSTALL.md). Keep `RigPhysics.HingeFlexSign` consistent with the `KneeFlexesBackwardOnly` test. Keep `Tools/typecheck/PackageStubs.cs` signatures in sync when package versions change. Never mark headset rows PASS without a device test. Still out of scope: native VaM preset reconstruction, sexual interaction features.
+
+## Owner decisions
+- ModelTransfer (Converter/transfer.py): keep as it is. Do not add features; fix only if it breaks the build or tests.
