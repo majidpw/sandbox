@@ -132,29 +132,26 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
+          retention-days: 3
           name: ModelConverter
           path: out/ModelConverter
       - uses: actions/upload-artifact@v7
         with:
+          retention-days: 3
           name: ModelTransfer
           path: out/ModelTransfer
       - uses: actions/upload-artifact@v7
         with:
+          retention-days: 3
           name: VaM-Export-Plugin
           path: out/plugin
       - uses: actions/upload-artifact@v7
         with:
-          name: Sample-Converted-Character
-          path: out/sample
-      - uses: actions/upload-artifact@v7
-        with:
+          retention-days: 3
           name: VaM-Conversion-Guide
           path: out/guide
       - uses: actions/upload-artifact@v7
         with:
-          name: Conversion-Fidelity-Report
-          path: out/fidelity
-      - uses: actions/upload-artifact@v7
-        with:
+          retention-days: 3
           name: evidence-windows
           path: out/evidence

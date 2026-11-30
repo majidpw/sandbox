@@ -37,6 +37,7 @@ jobs:
     outputs:
       available: ${{ steps.check.outputs.available }}
       unity_changed: ${{ steps.changes.outputs.unity }}
+      converter_changed: ${{ steps.changes.outputs.converter }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -48,7 +49,13 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BEFORE" 2>/dev/null; then
-            echo "unity=true" >> "$GITHUB_OUTPUT"; exit 0
+            echo "unity=true" >> "$GITHUB_OUTPUT"; echo "converter=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          # The Windows converter (the most expensive minutes: Windows counts 2x) only when its sources changed.
+          if git diff --name-only "$BEFORE" "${{ github.sha }}" | grep -qE '^(Converter/|VaMPlugin/|Tools/|Tests/|\.github/workflows/converter-windows\.yml)'; then
+            echo "converter=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "converter=false" >> "$GITHUB_OUTPUT"; echo "::notice title=Converter not rebuilt::No converter files changed in this push."
           fi
           if git diff --name-only "$BEFORE" "${{ github.sha }}" | grep -qE '^(Assets/|Packages/|ProjectSettings/)'; then
             echo "unity=true" >> "$GITHUB_OUTPUT"
@@ -99,6 +106,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
+          retention-days: 3
           name: evidence-typecheck
           path: typecheck.txt
 
@@ -119,11 +127,14 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
+          retention-days: 3
           name: evidence-python-linux
           path: python-tests-linux.txt
 
   windows:
     name: Windows tools
+    needs: license
+    if: needs.license.outputs.converter_changed == 'true'
     uses: ./.github/workflows/converter-windows.yml
 
   unity-tests:
@@ -164,6 +175,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
+          retention-days: 3
           name: evidence-unity-tests
           path: test-results
       - name: Make Library readable for the cache (and free disk for the cache archive)
@@ -280,6 +292,7 @@ jobs:
           "$BT/apksigner" verify out/QuestSandbox.apk
       - uses: actions/upload-artifact@v7
         with:
+          retention-days: 3
           name: QuestSandbox.apk
           path: |
             out/QuestSandbox.apk
@@ -308,9 +321,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@v8      # only the small evidence files, not the large EXEs
         with:
           path: evidence
+          pattern: evidence-*
+      - uses: actions/download-artifact@v8
+        continue-on-error: true                  # absent when the APK was not rebuilt
+        with:
+          path: evidence
+          pattern: QuestSandbox.apk
       - name: Generate VERIFICATION.md
         env:
           RESULT_LICENSE: ${{ needs.license.outputs.available }}
@@ -324,9 +343,11 @@ jobs:
         run: python3 Tools/make_verification.py evidence out/VERIFICATION.md
       - uses: actions/upload-artifact@v7
         with:
+          retention-days: 3
           name: Verification-Report
           path: out/VERIFICATION.md
       - uses: actions/upload-artifact@v7
         with:
+          retention-days: 3
           name: Installation-Guide
           path: docs/INSTALL.md

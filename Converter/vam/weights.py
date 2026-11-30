@@ -206,3 +206,91 @@ def add_hair_bones(bones, hair_vertices, head_index, sectors=8, segments=3, min_
             rows[i] = row
     j, w = normalize_top4(rows)
     return new_bones, j, w, created
+
+
+# ------------------------------------------------------------------ anatomical weights (no Blender)
+# Matched at the START of the bone name after an optional l/r side letter (so "lForeArm" is not "ear").
+NON_DEFORM = ('eye', 'jaw', 'tongue', 'brow', 'lip', 'cheek', 'nose', 'nostril', 'ear', 'lid', 'lash', 'teeth', 'mouth', 'chin',
+              'pect', 'breast', 'nipple', 'areola', 'glute', 'labia', 'gen', 'anus', 'squint', 'smile', 'mid_brow', 'center_brow')
+NON_DEFORM_ANYWHERE = ('hair', 'physics', 'jiggle', 'collider')
+
+
+def deform_bones(bones):
+    """Skeleton bones that should carry skin: spine, neck, head, limbs, hands, fingers, feet, toes.
+    Face rig, breast/glute helpers and hair/secondary bones are excluded (the head / chest carry them)."""
+    keep = []
+    for b in bones:
+        raw = b.name.split(':')[-1]
+        n = raw.lower()
+        stem = n[1:] if len(raw) > 1 and raw[0] in 'lrLR' and (raw[1].isupper() or raw[1] in '_ ') else n
+        stem = stem.lstrip('_ ')
+        keep.append(not (any(stem.startswith(k) for k in NON_DEFORM) or any(k in n for k in NON_DEFORM_ANYWHERE)))
+    return np.array(keep, bool)
+
+
+def anatomical_weights(vertices, triangles, bones, joint_zone=.045, smooth_iters=4):
+    """Rigging without Blender that deforms like a human body:
+    1. each vertex belongs to the nearest segment of a *deform* bone (no face/helper bones);
+    2. it blends only with that bone's parent or child, inside a zone around the joint (50/50 at the
+       joint, fading to 0 at joint_zone metres), so no skin follows a bone it is not attached to;
+    3. weights are smoothed along mesh edges (never through the air), giving soft, even joints.
+    Returns (joints (N,4), weights (N,4))."""
+    v = np.asarray(vertices, np.float64)
+    deform = deform_bones(bones)
+    parents = np.array([b.parent for b in bones])
+    # nearest deform ancestor for every bone
+    def deform_parent(i):
+        p = parents[i]
+        while p >= 0 and not deform[p]:
+            p = parents[p]
+        return p
+    dparent = np.array([deform_parent(i) for i in range(len(bones))])
+    pos = np.array([b.position for b in bones], np.float64)
+    dchildren = {i: [k for k in range(len(bones)) if deform[k] and dparent[k] == i] for i in range(len(bones))}
+    ends = pos.copy()
+    for i in range(len(bones)):
+        if dchildren[i]:
+            ends[i] = pos[dchildren[i]].mean(0)
+        elif dparent[i] >= 0:
+            ends[i] = pos[i] + (pos[i] - pos[dparent[i]]) * .6
+        else:
+            ends[i] = pos[i] + [0, .1, 0]
+    idx = np.where(deform)[0]
+    a, b = pos[idx], ends[idx]
+    ab = b - a; l2 = np.maximum((ab ** 2).sum(1), 1e-12); seg_len = np.sqrt(l2)
+    col = {bone: c for c, bone in enumerate(idx)}
+    W = np.zeros((len(v), len(idx)), np.float32)
+    for s in range(0, len(v), 2048):
+        p = v[s:s + 2048, None, :]
+        t = np.clip(((p - a[None]) * ab[None]).sum(-1) / l2[None], 0, 1)
+        d = np.linalg.norm(p - (a[None] + t[..., None] * ab[None]), axis=-1)
+        best = np.argmin(d, 1); tb = t[np.arange(len(best)), best]
+        rows = np.arange(len(best)) + s
+        W[rows, best] = 1.0
+        for r, c, tt in zip(rows, best, tb):
+            bone = idx[c]; L = seg_len[c]
+            zone = min(.3, joint_zone / max(L, 1e-4))
+            par = dparent[bone]
+            if tt < zone and par >= 0 and par in col:             # proximal joint: share with the parent
+                f = .5 * (1 - tt / zone)
+                W[r, c] = 1 - f; W[r, col[par]] += f
+            elif tt > 1 - zone and dchildren[bone]:              # distal joint: share with the nearest child
+                kids = dchildren[bone]
+                kid = kids[int(np.argmin(np.linalg.norm(pos[kids] - v[r], axis=1)))]
+                f = .5 * (tt - (1 - zone)) / zone
+                W[r, c] = 1 - f; W[r, col[kid]] += f
+    tri = np.asarray(triangles, np.int64).reshape(-1, 3)
+    if len(tri) and smooth_iters:
+        e = np.concatenate([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]])
+        e = np.unique(np.sort(e, 1), axis=0)
+        deg = np.bincount(e.ravel(), minlength=len(v)).astype(np.float32)[:, None]
+        for _ in range(smooth_iters):
+            S = np.zeros_like(W)
+            np.add.at(S, e[:, 0], W[e[:, 1]]); np.add.at(S, e[:, 1], W[e[:, 0]])
+            has = deg[:, 0] > 0
+            W[has] = .5 * W[has] + .5 * S[has] / deg[has]
+    top = np.argsort(-W, 1)[:, :MAX_INFLUENCES]
+    tw = np.take_along_axis(W, top, 1)
+    tw[tw < .01] = 0
+    tw /= np.maximum(tw.sum(1, keepdims=True), 1e-12)
+    return idx[top].astype(np.int64), tw.astype(np.float32)
