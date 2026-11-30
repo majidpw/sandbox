@@ -64,6 +64,8 @@ def markdown(r):
         d = a.get('dependencies') or {}
         if d:
             L.append(f"Dependencies: {len(d.get('installed', []))} already installed, {len(d.get('downloaded', []))} downloaded from the VaM Hub, {len(d.get('missing', []))} missing.")
+            for x in d.get('substituted', []):
+                L.append(f"- using {x['using']} for {x['package']} (exact version not installed; VaM does the same)")
             for x in d.get('downloaded', []):
                 L.append(f"- downloaded {x['file']} ({x.get('license')}, by {x.get('creator')})")
             for x in d.get('missing', []):

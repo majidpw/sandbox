@@ -75,7 +75,27 @@ class HubTest(unittest.TestCase):
         r = hub.ensure_dependencies(self.look, vamfs.VaMFileSystem(self.root), hub.HubClient(self.hub.url, consent=False))
         self.assertEqual(r['downloaded'], [])
         self.assertTrue(any('confirmation' in m['reason'] for m in r['missing'] if isinstance(m, dict)))
-        self.assertFalse((self.root / 'AddonPackages' / hub.SUBFOLDER).exists() and any((self.root / 'AddonPackages' / hub.SUBFOLDER).iterdir()))
+        sub = self.root / 'AddonPackages' / hub.SUBFOLDER
+        self.assertEqual([f.name for f in sub.glob('*.var')] if sub.exists() else [], [])
+
+    def test_unavailable_packages_are_remembered(self):
+        calls = []
+        class Counting(hub.HubClient):
+            def find_packages(self, refs):
+                calls.append(sorted(refs)); return super().find_packages(refs)
+        hub.ensure_dependencies(self.look, vamfs.VaMFileSystem(self.root), Counting(self.hub.url, consent=True))
+        self.assertIn('Paid.Thing.2', calls[0])
+        calls.clear()
+        r = hub.ensure_dependencies(self.look, vamfs.VaMFileSystem(self.root), Counting(self.hub.url, consent=True))
+        self.assertEqual(calls, [])                                   # nothing left to ask the Hub
+        self.assertEqual([m['package'] for m in r['missing']], ['Paid.Thing.2'])
+        self.assertIn('checked earlier', r['missing'][0]['reason'])
+
+    def test_newer_installed_version_satisfies_exact_reference(self):
+        (self.root / 'AddonPackages' / 'Paid.Thing.5.var').write_bytes(var_bytes([]))
+        r = hub.ensure_dependencies(self.look, vamfs.VaMFileSystem(self.root), hub.HubClient(self.hub.url, consent=True))
+        self.assertIn('Paid.Thing.2', r['installed'])
+        self.assertEqual(r['substituted'], [{'package': 'Paid.Thing.2', 'using': 'Paid.Thing.5.var'}])
 
     def test_rejects_unsafe_names_and_foreign_urls(self):
         c = hub.HubClient(self.hub.url, consent=True)

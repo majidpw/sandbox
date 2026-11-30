@@ -208,6 +208,30 @@ def clean_partials(folder, min_age_s=120):
             pass
 
 
+NOT_ON_HUB = 'not-on-hub.json'
+UNAVAILABLE_TTL = 7 * 24 * 3600
+
+
+def load_unavailable(path):
+    """Packages the Hub said it does not have, with the time of that answer (skipped for 7 days)."""
+    try:
+        data = json.loads(pathlib.Path(path).read_text()) if path and pathlib.Path(path).is_file() else {}
+    except (OSError, ValueError):
+        return {}
+    now = time.time()
+    return {k: t for k, t in data.items() if isinstance(t, (int, float)) and now - t < UNAVAILABLE_TTL}
+
+
+def save_unavailable(path, data):
+    if not path:
+        return
+    try:
+        pathlib.Path(path).parent.mkdir(parents=True, exist_ok=True)
+        pathlib.Path(path).write_text(json.dumps(data, indent=1, sort_keys=True))
+    except OSError:
+        pass
+
+
 def package_dependencies(var_path):
     with zipfile.ZipFile(var_path) as z:
         if 'meta.json' not in z.namelist():
@@ -229,6 +253,8 @@ def ensure_dependencies(var_path, fs, client, progress=None, max_packages=200):
     """Resolve every (recursive) dependency of var_path against the VaM folder; download missing ones.
     fs: VaMFileSystem for the VaM folder (updated as packages arrive). Returns a report dict."""
     report = {'installed': [], 'downloaded': [], 'missing': [], 'errors': []}
+    memo = (fs.root / 'AddonPackages' / SUBFOLDER / NOT_ON_HUB) if fs.root else None
+    unavailable = load_unavailable(memo)
     queue = list(package_dependencies(var_path)); seen = set()
     target = (fs.root / 'AddonPackages' / SUBFOLDER) if fs.root else None
     while queue and len(seen) < max_packages:
@@ -243,8 +269,17 @@ def ensure_dependencies(var_path, fs, client, progress=None, max_packages=200):
             except HubError as e:
                 report['errors'].append(str(e)); continue
             pkg = fs.find_package(c, p, v)
+            if not pkg and v.isdigit():
+                # Like VaM: an exact version that is not installed falls back to the newest installed one.
+                newer = fs.find_package(c, p, 'latest')
+                if newer:
+                    pkg = newer
+                    report.setdefault('substituted', []).append({'package': r, 'using': newer.path.name})
             if pkg:
                 report['installed'].append(r); queue += package_dependencies(pkg.path)
+            elif r in unavailable:
+                report['missing'].append({'package': r, 'reason': 'not available on the VaM Hub (checked earlier; '
+                                          'rechecked after 7 days): get it from the creator'})
             else:
                 need.append(r)
         if not need:
@@ -259,6 +294,7 @@ def ensure_dependencies(var_path, fs, client, progress=None, max_packages=200):
             info = found.get(r)
             if not info:
                 report['missing'].append({'package': r, 'reason': 'not available on the VaM Hub (paid, Patreon-only or removed): get it from the creator'})
+                unavailable[r] = time.time(); save_unavailable(memo, unavailable)
                 continue
             try:
                 if progress:
