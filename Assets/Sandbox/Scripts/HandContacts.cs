@@ -29,7 +29,9 @@ public sealed class HandContacts : MonoBehaviour {
     public bool Tracked => tracked;
     public bool ControllerActive { get; private set; }
     public static readonly List<HandContacts> All = new();
-    public static bool LeftPointerBlocked;   // the left hand holds the pose menu
+    public static bool LeftPointerBlocked;
+    public bool PointingAtUI => hover || dragging;          // the beam is on a menu button / slider
+    public bool Holding => grabbed;                          // grip holds a prop   // the left hand holds the pose menu
     Collider poke;
     void OnEnable() { if (!All.Contains(this)) All.Add(this); }
     // Fingertip points for soft skin touch: 5 tracked fingertips, or the controller nose.

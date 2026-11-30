@@ -98,3 +98,22 @@ The calibration is saved. Static characters re-ground immediately; reload physic
 | Overlays | None per frame (≈20 MB of texture memory per composited 2K material) |
 | Props | A few physics bodies each; the rope has 12 |
 | Room colliders, idle life, move handle | Negligible |
+
+## Controls (v0.6)
+No menu is shown at start; a hint card explains the buttons for a few seconds.
+
+| Controller | Button | Action |
+|---|---|---|
+| Left | Menu (three lines) | Full menu (all tabs); press again to close |
+| Left | X | Look menu (outfits, hair, skin, morphs) |
+| Left | Y | Scene menu (lighting, passthrough, photo, display) |
+| Right | A | Poses menu (presets, eye contact, turn, edit pose, saved poses) |
+| Right | B | Physics menu |
+| Right | Trigger (tap) | Press the menu button under the beam |
+| Right | Trigger (hold on the character) | Move the body part nearest the beam (head, hips, hands, elbows, knees, feet); release to let go |
+| Right | Grip (hold on the character) | Lift and carry the whole character; release to put it down on the floor |
+| Left/right | Sticks | Move the character / up-down and turn |
+
+Only one menu is open at a time; galleries replace the menu while open. Menus are ~60% of the earlier size
+with a see-through background. With hand tracking only, a small quick bar follows the left hand.
+At start the last character is loaded standing on the floor with eye contact.

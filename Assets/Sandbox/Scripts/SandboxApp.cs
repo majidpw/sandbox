@@ -10,11 +10,11 @@ using TrackedPoseDriver = UnityEngine.InputSystem.XR.TrackedPoseDriver;
 using CommonUsages = UnityEngine.XR.CommonUsages; // InputSystem also defines CommonUsages
 namespace QuestSandbox {
 public sealed class SandboxApp:MonoBehaviour {
-    enum Page{Main,Character,Physics,Light,Appearance,Props,Room}
+    enum Page{Main,Character,Poses,Physics,Light,Appearance,Props,Room}
     Camera cam;Transform trackingSpace; ARCameraManager arCamera; LocalModels models; TextMesh status;GameObject panel;GameObject demo;
-    readonly HandContacts[] hands=new HandContacts[2]; LightingRig lighting; RoomCalibration room; PerformanceGovernor perf; Transform propsRoot; MoveHandle moveHandle;
+    readonly HandContacts[] hands=new HandContacts[2]; CharacterGrab grab; GameObject hint; float hintUntil; LightingRig lighting; RoomCalibration room; PerformanceGovernor perf; Transform propsRoot; MoveHandle moveHandle;
     bool passthrough=true;PhysicsMode mode=PhysicsMode.PoseSprings;int index;string message="Starting XR...";string[] files=System.Array.Empty<string>();
-    float originCheck; float avgFrame=1f/72; float worstFrame; float worstReset; bool lastMenu; Page page; int poseIndex; string poseName="Rest";
+    float originCheck; float avgFrame=1f/72; float worstFrame; float worstReset; bool lastMenu,lastX,lastY,lastA,lastB; Page page; int poseIndex; string poseName="Rest";
     int outfitIndex, hairIndex, accessoryIndex, flashlightIndex, sceneSlot=1;
     readonly List<XRInputSubsystem> inputs=new();
     static Font font; // TextMesh created from code has no font/material unless assigned (Unity 6 built-in: LegacyRuntime.ttf)
@@ -40,16 +40,27 @@ public sealed class SandboxApp:MonoBehaviour {
         room=gameObject.AddComponent<RoomCalibration>();room.Init(root,floor.transform,LowestHandPoint,OnFloorChanged);
         propsRoot=new GameObject("Props").transform;
         models=gameObject.AddComponent<LocalModels>();
-        gameObject.AddComponent<SkinTouch>().Character=()=>models?models.Current:null;Refresh();CreatePanel();SpawnDemo();message="Touch a button or pinch near an object. Controller: grip to grab, trigger to select.";
+        gameObject.AddComponent<SkinTouch>().Character=()=>models?models.Current:null;
+        grab=gameObject.AddComponent<CharacterGrab>();grab.Init(trackingSpace,hands[1],()=>models&&!models.Busy?models.Current:null,()=>room.FloorY,m=>message=m);
+        Refresh();CreatePanel();panel.SetActive(false);        // no menu at start: controller buttons open them
+        ShowHint();AutoLoad();
+        message="Left menu button: menu · X look · Y scene · right A poses · B physics · hold trigger on a body part to move it · hold grip to carry the character.";
     }
 
     void Update(){
         if(!cam)return;
         avgFrame=Mathf.Lerp(avgFrame,Time.unscaledDeltaTime,.05f);
         worstFrame=Mathf.Max(worstFrame,Time.unscaledDeltaTime);if(Time.unscaledTime>worstReset){worstReset=Time.unscaledTime+5;worstFrame=Time.unscaledDeltaTime;}
-        bool menu=XRInput.Menu(true);if(menu&&!lastMenu)ToggleMenu();lastMenu=menu;
-        UpdateMenuBubble();
-        bool x=XRInput.Primary(true);if(x&&!lastX)ToggleHandMenu();lastX=x;UpdateHandMenu();
+        // Controller buttons: left ☰ full menu, X Look, Y Scene; right A Poses, B Physics (press again to close).
+        bool menu=XRInput.Menu(true),bx=XRInput.Primary(true),by=XRInput.Secondary(true),ba=XRInput.Primary(false),bb=XRInput.Secondary(false);
+        if(menu&&!lastMenu)TogglePage(Page.Main);
+        if(bx&&!lastX)TogglePage(Page.Appearance);
+        if(by&&!lastY)TogglePage(Page.Light);
+        if(ba&&!lastA)TogglePage(Page.Poses);
+        if(bb&&!lastB)TogglePage(Page.Physics);
+        lastMenu=menu;lastX=bx;lastY=by;lastA=ba;lastB=bb;
+        if(hiddenForGallery&&!Gallery.Current){hiddenForGallery=false;if(!menuHidden&&panel)panel.SetActive(true);}
+        UpdateMenuBubble();UpdateHint();
         MoveWithSticks();
         if(Time.unscaledTime>originCheck){originCheck=Time.unscaledTime+2;inputs.Clear();SubsystemManager.GetSubsystems(inputs);foreach(var sub in inputs)if(sub.running&&sub.GetTrackingOriginMode()!=TrackingOriginModeFlags.Floor)sub.TrySetTrackingOriginMode(TrackingOriginModeFlags.Floor);}
         if(Time.unscaledTime>nextScan){nextScan=Time.unscaledTime+3;if(!models.Busy)Refresh();}
@@ -64,7 +75,7 @@ public sealed class SandboxApp:MonoBehaviour {
     // move their anchor (never teleported); passive ragdolls are not moved.
     const float MoveSpeed=.8f, LiftSpeed=.5f, TurnSpeed=70f, Deadzone=.2f;
     void MoveWithSticks(){
-        if(!models||!models.Current||models.Busy)return;
+        if(!models||!models.Current||models.Busy||(grab&&grab.Busy))return;
         Vector2 ls=XRInput.Stick(true),rs=XRInput.Stick(false);
         if(ls.magnitude<Deadzone)ls=Vector2.zero;if(rs.magnitude<Deadzone)rs=Vector2.zero;
         if(ls==Vector2.zero&&rs==Vector2.zero)return;
@@ -115,15 +126,16 @@ public sealed class SandboxApp:MonoBehaviour {
     string libraryError;float nextScan;
 
     // ---- menu: rounded panel, tab bar, status card, two-column controls, toggles and sliders (VRUI)
-    static readonly (Page page,string name)[] Tabs={(Page.Main,"Home"),(Page.Character,"Character"),(Page.Appearance,"Look"),(Page.Physics,"Physics"),(Page.Light,"Light"),(Page.Props,"Props"),(Page.Room,"Room")};
+    static readonly (Page page,string name)[] Tabs={(Page.Main,"Home"),(Page.Character,"Character"),(Page.Poses,"Poses"),(Page.Appearance,"Look"),(Page.Physics,"Physics"),(Page.Light,"Scene"),(Page.Props,"Props"),(Page.Room,"Room")};
     void CreatePanel(){
         panel=new GameObject("Control panel");panel.transform.position=new Vector3(0,1.35f,.8f);panel.transform.rotation=Quaternion.identity;
+        panel.transform.localScale=Vector3.one*VRUI.MenuScale;
         var P=panel.transform;
         VRUI.Rect(P,new Vector3(0,-.1f,.012f),1f,1.22f,.04f,VRUI.PanelColor,"Background");
         VRUI.Text(P,"Quest Sandbox",new Vector3(-.46f,.455f,-.004f),.007f,.4f,.045f,TextAnchor.MiddleLeft,VRUI.Dim);
-        VRUI.Button(P,"Hide",new Vector3(.4f,.455f,0),.15f,.05f,ToggleMenu);
+        VRUI.Button(P,"Close",new Vector3(.4f,.455f,0),.15f,.05f,HideMenu);
         for(int i=0;i<Tabs.Length;i++){var tab=Tabs[i];bool on=tab.page==page;
-            VRUI.Button(P,tab.name,new Vector3(-.43f+i*.1433f,.385f,0),.135f,.06f,()=>SwitchPage(tab.page),on?VRUI.Accent:VRUI.Card);}
+            VRUI.Button(P,tab.name,new Vector3(-.4113f+i*.1175f,.385f,0),.112f,.06f,()=>SwitchPage(tab.page),on?VRUI.Accent:VRUI.Card);}
         VRUI.Rect(P,new Vector3(0,.255f,.006f),.94f,.17f,.02f,VRUI.Card,"Status card");
         status=VRUI.Text(P,"",new Vector3(0,.255f,-.004f),.005f,.9f,.15f);
         float y=.125f;
@@ -142,7 +154,7 @@ public sealed class SandboxApp:MonoBehaviour {
             Pair("Reach for prop",()=>Direct(c=>c.SetReach(CharacterDirection.ReachMode.NearestProp)),"Reach my hand",()=>Direct(c=>c.SetReach(CharacterDirection.ReachMode.ViewerHand)));
             Pair("Stop reaching",()=>Direct(c=>c.SetReach(CharacterDirection.ReachMode.None)),"Recover / get up",Recover);
             Toggles("Idle life",()=>SandboxSettings.IdleLife,()=>{SandboxSettings.IdleLife=!SandboxSettings.IdleLife;},"Edit pose (handles)",()=>Editor()&&Editor().Active,()=>{var e=EnsureEditor();if(e)message=e.Toggle();});
-            Pair("Pose menu (X button)",ToggleHandMenu,"My poses…",OpenPoseGallery);
+            Pair("Poses menu (A button)",ToggleHandMenu,"My poses…",OpenPoseGallery);
             break;
         case Page.Appearance:
             Pair("Outfits…",()=>OpenAttachmentGallery("outfit"),"Hair…",()=>OpenAttachmentGallery("hair"));
@@ -164,8 +176,21 @@ public sealed class SandboxApp:MonoBehaviour {
                     "Hand spheres",()=>SandboxSettings.ShowHandProxies,()=>{SandboxSettings.ShowHandProxies=!SandboxSettings.ShowHandProxies;});
             Toggles("Props stay put",()=>SandboxSettings.PropsStay,()=>{SandboxSettings.PropsStay=!SandboxSettings.PropsStay;},null,null,null);
             break;
+        case Page.Poses:
+            {string[] poses={"Rest","Bend over","Hands on hips","Arms crossed","Hands up","Wave","Thinking","Sit (chair)","Sit (floor)","Kneel","Lie down","T-pose"};
+            for(int i=0;i<poses.Length;i+=3){
+                for(int k=0;k<3&&i+k<poses.Length;k++){var name=poses[i+k];
+                    VRUI.Button(P,name=="Rest"?"Stand":name,new Vector3(-.316f+k*.316f,y,0),.305f,.072f,()=>ApplyPreset(name));}
+                y-=.086f;}}
+            Pair("Eye contact",()=>Direct(c=>c.SetGaze(CharacterDirection.GazeMode.FollowViewer)),"Look away",()=>Direct(c=>c.SetGaze(CharacterDirection.GazeMode.Away)));
+            Pair("Face me",()=>Direct(c=>c.Turn(0)),"Turn away",()=>Direct(c=>c.Turn(180)));
+            Toggles("Edit pose (handles)",()=>Editor()&&Editor().Active,()=>{var e=EnsureEditor();if(e)message=e.Toggle();},null,null,null);
+            Pair("Release handles",()=>{var e=Editor();message=e?e.ReleasePins():"Pose editor is off.";},"Save pose",()=>{var e=EnsureEditor();if(e)message=e.Save($"Pose {System.DateTime.Now:MMdd-HHmmss}");});
+            Wide("My poses…",OpenPoseGallery);
+            break;
         case Page.Light:
             Pair("Lighting preset",()=>message=lighting.NextPreset(),"Passthrough",TogglePassthrough);
+            Pair("Photo",Photo,"Recenter menu",RecenterPanel);
             Slide("Brightness",.3f,2f,()=>lighting.Exposure,v=>message=lighting.Brighter(v-lighting.Exposure),Pct);
             Toggles("Shadows",()=>lighting.Shadows,()=>message=lighting.ToggleShadows(),"Light follows me",()=>lighting.Follow,()=>message=lighting.ToggleFollow());
             Toggles("Realistic skin",()=>SandboxSettings.RealisticSkin,()=>{SandboxSettings.RealisticSkin=!SandboxSettings.RealisticSkin;message="Realistic skin applies on the next load.";},
@@ -202,70 +227,46 @@ public sealed class SandboxApp:MonoBehaviour {
     HandLight SelectedLight()=>HandLight.Active.Count==0?null:HandLight.Active[flashlightIndex%HandLight.Active.Count];
     void TogglePassthrough(){passthrough=!passthrough;arCamera.enabled=passthrough;cam.backgroundColor=passthrough?Color.clear:new Color(.07f,.1f,.15f,1);message="Passthrough "+(passthrough?"ON":"OFF");}
 
-    // ---- left-hand pose menu: X on the left controller (or 'Poses' on the quick bar); select with the
-    //      right controller's beam or by touching a button with the right controller tip / fingertip.
-    bool lastX; GameObject handMenu;
-    void ToggleHandMenu(){
-        if(handMenu){Destroy(handMenu);handMenu=null;HandContacts.LeftPointerBlocked=false;return;}
-        handMenu=new GameObject("Pose menu");var M=handMenu.transform;
-        VRUI.Rect(M,new Vector3(0,-.02f,.006f),.5f,.52f,.025f,VRUI.PanelColor,"Background");
-        VRUI.Text(M,"Poses",new Vector3(-.23f,.215f,-.004f),.006f,.2f,.035f,TextAnchor.MiddleLeft,VRUI.Dim);
-        VRUI.Button(M,"Close",new Vector3(.19f,.215f,0),.1f,.04f,ToggleHandMenu);
-        string[] poses={"Rest","Bend over","Hands on hips","Arms crossed","Hands up","Wave","Thinking","Sit (chair)","Sit (floor)","Kneel","Lie down","T-pose"};
-        for(int i=0;i<poses.Length;i++){var name=poses[i];
-            VRUI.Button(M,name=="Rest"?"Stand":name,new Vector3(-.163f+(i%3)*.163f,.155f-(i/3)*.058f,0),.155f,.05f,()=>{poseName=name;Direct(c=>name=="Rest"?c.Neutral():c.ApplyPose(name));});}
-        float y=.155f-4*.058f-.01f;
-        VRUI.Button(M,"Look at me",new Vector3(-.163f,y,0),.155f,.05f,()=>Direct(c=>c.SetGaze(CharacterDirection.GazeMode.FollowViewer)));
-        VRUI.Button(M,"Look away",new Vector3(0,y,0),.155f,.05f,()=>Direct(c=>c.SetGaze(CharacterDirection.GazeMode.Away)));
-        VRUI.Button(M,"Face me",new Vector3(.163f,y,0),.155f,.05f,()=>Direct(c=>c.Turn(0)));y-=.058f;
-        VRUI.Button(M,"Turn away",new Vector3(-.163f,y,0),.155f,.05f,()=>Direct(c=>c.Turn(180)));
-        VRUI.Toggle(M,"Edit pose",new Vector3(.082f,y,0),.32f,.05f,()=>Editor()&&Editor().Active,()=>{var e=EnsureEditor();if(e)message=e.Toggle();});y-=.058f;
-        VRUI.Button(M,"Release handles",new Vector3(-.163f,y,0),.155f,.05f,()=>{var e=Editor();message=e?e.ReleasePins():"Pose editor is off.";});
-        VRUI.Button(M,"Save pose",new Vector3(0,y,0),.155f,.05f,()=>{var e=EnsureEditor();if(e)message=e.Save($"Pose {System.DateTime.Now:MMdd-HHmmss}");});
-        VRUI.Button(M,"My poses…",new Vector3(.163f,y,0),.155f,.05f,OpenPoseGallery);
-        HandContacts.LeftPointerBlocked=true;
-        UpdateHandMenu(true);
-    }
+    void ToggleHandMenu()=>TogglePage(Page.Poses);
+    // Preset poses replace any hand-made pose (pose editor pins are released first).
+    void ApplyPreset(string name){var e=Editor();if(e)e.Hide();poseName=name;Direct(c=>name=="Rest"?c.Neutral():c.ApplyPose(name));}
     PoseEditor Editor()=>models&&models.Current?models.Current.GetComponent<PoseEditor>():null;
     PoseEditor EnsureEditor(){if(!models||!models.Current){message="Load a character first.";return null;}return Editor()??models.Current.AddComponent<PoseEditor>();}
     void OpenPoseGallery(){
         var files=PoseEditor.SavedPoses();
         var items=files.Select(f=>new Gallery.Item{Label=Path.GetFileNameWithoutExtension(f)}).ToList();
         if(items.Count==0){message="No saved poses yet: pose the character, then Save pose.";return;}
-        Gallery.Open("My poses",items,i=>{var e=EnsureEditor();if(e)message=e.Load(files[i]);},handMenu?handMenu.transform:panel.transform,true);
+        OpenGallery("My poses",items,i=>{var e=EnsureEditor();if(e)message=e.Load(files[i]);},true);
     }
-    void UpdateHandMenu(bool snap=false){
-        if(!handMenu)return;
-        var palm=hands[0]?hands[0].PalmPosition:null;
-        Vector3 anchor=palm??cam.transform.position+cam.transform.forward*.4f-cam.transform.up*.2f;
-        var toView=cam.transform.position-anchor;toView.y*=.3f;
-        var right=Vector3.Cross(Vector3.up,toView.normalized);
-        var target=anchor+Vector3.up*.2f+right*.05f;              // above and beside the left hand, clear of its own tip
-        handMenu.transform.position=snap?target:Vector3.Lerp(handMenu.transform.position,target,1-Mathf.Exp(-14f*Time.deltaTime));
-        var look=handMenu.transform.position-cam.transform.position;if(look.sqrMagnitude>1e-4f)handMenu.transform.rotation=Quaternion.LookRotation(look);
+    // ---- menus: nothing is shown at start. Left ☰ = full menu, X = Look, Y = Scene, right A = Poses,
+    //      B = Physics; pressing the same button again closes it. One menu at a time; a gallery replaces
+    //      the menu while open. With hand tracking only, a small quick bar follows the left hand.
+    bool menuHidden=true, hiddenForGallery; GameObject menuBubble;
+    void TogglePage(Page p){if(!menuHidden&&panel&&(panel.activeSelf||hiddenForGallery)&&page==p){HideMenu();return;}ShowPage(p);}
+    void ShowPage(Page p){if(Gallery.Current)Destroy(Gallery.Current.gameObject);hiddenForGallery=false;menuHidden=false;SwitchPage(p);}
+    void HideMenu(){menuHidden=true;hiddenForGallery=false;if(panel)panel.SetActive(false);if(Gallery.Current)Destroy(Gallery.Current.gameObject);}
+    void ToggleMenu(){if(menuHidden)ShowPage(Page.Main);else HideMenu();}
+    void OpenGallery(string title,List<Gallery.Item> items,System.Action<int> pick,bool closeOnPick){
+        if(!panel)return;var at=panel.transform;
+        Gallery.Open(title,items,pick,at,closeOnPick);hiddenForGallery=true;panel.SetActive(false);
     }
-
-    // ---- menu visibility: left menu button, the "Hide menu" button, or the floating "Menu" bubble
-    //      that follows the left hand/controller while the panel is hidden.
-    bool menuHidden; GameObject menuBubble;
-    void ToggleMenu(){
-        menuHidden=!menuHidden;
-        if(panel)panel.SetActive(!menuHidden);
-        if(menuHidden){if(Gallery.Current)Destroy(Gallery.Current.gameObject);}else RecenterPanel();
-        if(!menuBubble){
-            // Quick bar that follows the left hand/controller while the main menu is hidden.
-            menuBubble=new GameObject("Quick menu");var Q=menuBubble.transform;
-            VRUI.Rect(Q,new Vector3(0,0,.006f),.57f,.075f,.03f,VRUI.PanelColor,"Background");
-            VRUI.Button(Q,"Menu",new Vector3(-.22f,0,0),.1f,.055f,()=>{if(menuHidden)ToggleMenu();},VRUI.Accent);
-            VRUI.Button(Q,"Poses",new Vector3(-.11f,0,0),.1f,.055f,ToggleHandMenu);
-            VRUI.Button(Q,"Physics",new Vector3(0,0,0),.1f,.055f,CycleMode);
-            VRUI.Button(Q,"Passthru",new Vector3(.11f,0,0),.1f,.055f,TogglePassthrough);
-            VRUI.Button(Q,"Photo",new Vector3(.22f,0,0),.1f,.055f,Photo);
-        }
-        menuBubble.SetActive(menuHidden);
+    void EnsureQuickBar(){
+        if(menuBubble)return;
+        menuBubble=new GameObject("Quick menu");var Q=menuBubble.transform;Q.localScale=Vector3.one*VRUI.MenuScale;
+        VRUI.Rect(Q,new Vector3(0,0,.006f),.57f,.075f,.03f,VRUI.PanelColor,"Background");
+        VRUI.Button(Q,"Menu",new Vector3(-.22f,0,0),.1f,.055f,()=>ShowPage(Page.Main),VRUI.Accent);
+        VRUI.Button(Q,"Poses",new Vector3(-.11f,0,0),.1f,.055f,()=>TogglePage(Page.Poses));
+        VRUI.Button(Q,"Physics",new Vector3(0,0,0),.1f,.055f,()=>TogglePage(Page.Physics));
+        VRUI.Button(Q,"Look",new Vector3(.11f,0,0),.1f,.055f,()=>TogglePage(Page.Appearance));
+        VRUI.Button(Q,"Scene",new Vector3(.22f,0,0),.1f,.055f,()=>TogglePage(Page.Light));
     }
     void UpdateMenuBubble(){
-        if(!menuBubble||!menuHidden)return;
+        // Quick bar only for hand tracking (no controllers to press buttons on) while no menu is open.
+        bool handsOnly=hands[0]&&hands[0].Tracked&&!(hands[1]&&hands[1].ControllerActive);
+        bool show=menuHidden&&handsOnly&&!Gallery.Current;
+        if(show)EnsureQuickBar();
+        if(menuBubble&&menuBubble.activeSelf!=show)menuBubble.SetActive(show);
+        if(!show)return;
         var palm=hands[0]?hands[0].PalmPosition:null;
         var target=palm.HasValue?palm.Value+Vector3.up*.11f:cam.transform.position+cam.transform.forward*.45f-cam.transform.up*.25f;
         menuBubble.transform.position=Vector3.Lerp(menuBubble.transform.position,target,1-Mathf.Exp(-12f*Time.deltaTime));
@@ -276,7 +277,7 @@ public sealed class SandboxApp:MonoBehaviour {
     void OpenModelGallery(){
         Refresh();
         var items=files.Select(f=>new Gallery.Item{Label=Path.GetFileNameWithoutExtension(f),File=f}).ToList();
-        Gallery.Open("Choose a character",items,i=>{index=i;LoadSelected();},panel.transform,true);
+        OpenGallery("Choose a character",items,i=>{index=i;LoadSelected();},true);
     }
     void OpenAttachmentGallery(string kind){
         if(models.Busy||!models.Current){message="Load a character first.";return;}
@@ -284,10 +285,10 @@ public sealed class SandboxApp:MonoBehaviour {
         var items=new List<Gallery.Item>{new Gallery.Item{Label="Built-in "+kind}};
         items.AddRange(list.Select(f=>new Gallery.Item{Label=Path.GetFileNameWithoutExtension(f),File=f}));
         if(list.Length==0)message=$"No {kind} GLBs yet: send them with ModelTransfer ({(kind=="hair"?"Send hair…":"Send outfit…")}).";
-        Gallery.Open(kind=="hair"?"Hair":"Outfits",items,i=>SelectAttachment(kind,i),panel.transform,false);
+        OpenGallery(kind=="hair"?"Hair":"Outfits",items,i=>SelectAttachment(kind,i),false);
     }
 
-    void SwitchPage(Page next){if(Gallery.Current)Destroy(Gallery.Current.gameObject);page=next;if(panel){panel.SetActive(false);Destroy(panel);}CreatePanel();}
+    void SwitchPage(Page next){if(Gallery.Current)Destroy(Gallery.Current.gameObject);hiddenForGallery=false;page=next;if(panel){panel.SetActive(false);Destroy(panel);}CreatePanel();if(menuHidden)panel.SetActive(false);}
     void CycleMode(){mode=mode switch{PhysicsMode.Static=>PhysicsMode.PoseSprings,PhysicsMode.PoseSprings=>PhysicsMode.ActiveRagdoll,PhysicsMode.ActiveRagdoll=>PhysicsMode.PassiveRagdoll,_=>PhysicsMode.Static};message="Reload model to apply physics mode "+mode+".";}
     void Muscle(float delta){SandboxSettings.MuscleStrength=Mathf.Round((SandboxSettings.MuscleStrength+delta)*10)/10f;message=$"Muscle strength {SandboxSettings.MuscleStrength*100:F0}% (pose springs / active ragdoll).";}
     void Recover(){if(!models.Current){message="Load a character first.";return;}var r=models.Current.GetComponent<RagdollController>();if(!r){message="Static model: nothing to recover.";return;}r.Recover();message="Recovering to rest pose.";}
@@ -382,10 +383,50 @@ public sealed class SandboxApp:MonoBehaviour {
         message=$"Scene {sceneSlot} loaded: {d.model}";
     }
 
+    // Photo: renders the scene from the headset camera into a 1920x1080 picture and writes it as PNG.
+    // (ScreenCapture.CaptureScreenshot treats paths as relative on Android and failed on the Quest.)
     void Photo(){
-        try{var dir=Path.Combine(Application.persistentDataPath,"Photos");Directory.CreateDirectory(dir);var f=Path.Combine(dir,$"photo_{System.DateTime.Now:yyyyMMdd_HHmmss}.png");
-            ScreenCapture.CaptureScreenshot(f);message="Photo saved to Photos (virtual content only; for passthrough in the picture use the Quest's own capture: Meta button + trigger).";}
-        catch(System.Exception e){message="Photo failed: "+e.Message;}
+        bool wasOpen=panel&&panel.activeSelf;if(panel)panel.SetActive(false);       // keep menus out of the picture
+        RenderTexture rt=null;Texture2D tex=null;var prevTarget=cam.targetTexture;var prevActive=RenderTexture.active;
+        try{
+            var dir=Path.Combine(Application.persistentDataPath,"Photos");Directory.CreateDirectory(dir);
+            var f=Path.Combine(dir,$"photo_{System.DateTime.Now:yyyyMMdd_HHmmss}.png");
+            rt=RenderTexture.GetTemporary(1920,1080,24,RenderTextureFormat.ARGB32);rt.antiAliasing=4;
+            var bg=cam.backgroundColor;var flags=cam.clearFlags;
+            cam.targetTexture=rt;cam.clearFlags=CameraClearFlags.SolidColor;cam.backgroundColor=passthrough?new Color(.08f,.09f,.1f,1):bg;
+            cam.Render();cam.backgroundColor=bg;cam.clearFlags=flags;
+            RenderTexture.active=rt;tex=new Texture2D(1920,1080,TextureFormat.RGB24,false);tex.ReadPixels(new Rect(0,0,1920,1080),0,0);tex.Apply();
+            File.WriteAllBytes(f,tex.EncodeToPNG());
+            VRUI.Click(cam.transform.position);
+            message=$"Photo saved: {Path.GetFileName(f)} (Android/data/{Application.identifier}/files/Photos). Passthrough is not in app photos: use Meta button > Camera for that.";
+        }catch(System.Exception e){message="Photo failed: "+e.Message;}
+        finally{cam.targetTexture=prevTarget;RenderTexture.active=prevActive;if(rt)RenderTexture.ReleaseTemporary(rt);if(tex)Destroy(tex);if(wasOpen&&panel)panel.SetActive(true);}
+    }
+
+    // ---- start-up: short hint card, then the last character loads standing on the floor with eye contact.
+    void ShowHint(){
+        hint=new GameObject("Hint");hint.transform.localScale=Vector3.one*VRUI.MenuScale;
+        VRUI.Rect(hint.transform,new Vector3(0,0,.006f),.9f,.24f,.03f,VRUI.PanelColor,"Background");
+        VRUI.Text(hint.transform,"LEFT: menu button = full menu   ·   X = look   ·   Y = scene\nRIGHT: A = poses   ·   B = physics\nHold trigger on a body part to move it   ·   hold grip on the character to carry it",
+                  new Vector3(0,0,-.004f),.006f,.86f,.2f);
+        hintUntil=Time.unscaledTime+12f;PlaceInFront(hint.transform,.9f,-.05f);
+    }
+    void UpdateHint(){
+        if(!hint)return;
+        bool anyButton=XRInput.Menu(true)||XRInput.Primary(true)||XRInput.Primary(false)||XRInput.Secondary(true)||XRInput.Secondary(false);
+        if(Time.unscaledTime>hintUntil||anyButton||!menuHidden){Destroy(hint);hint=null;return;}
+        if(Time.unscaledTime<hintUntil-11f)PlaceInFront(hint.transform,.9f,-.05f);   // follow the head for the first second (tracking start-up)
+    }
+    void PlaceInFront(Transform t,float dist,float dy){var p=Ahead(dist);p.y=cam.transform.position.y+dy;t.position=p;var d=p-cam.transform.position;d.y=0;if(d.sqrMagnitude>1e-4f)t.rotation=Quaternion.LookRotation(d);}
+
+    async void AutoLoad(){
+        await System.Threading.Tasks.Task.Delay(1500);                   // let tracking and the floor settle
+        if(!this||models.Current||files.Length==0)return;
+        string last=PlayerPrefs.GetString("last_model","");
+        int i=System.Array.FindIndex(files,f=>Path.GetFileName(f)==last);
+        if(i<0)i=System.Array.FindIndex(files,f=>!Path.GetFileName(f).StartsWith("Robot"));
+        index=i>=0?i:0;
+        LoadSelected();
     }
 
     void AfterLoad(){
@@ -394,7 +435,7 @@ public sealed class SandboxApp:MonoBehaviour {
         outfitIndex=hairIndex=accessoryIndex=0;
     }
 
-    void RecenterPanel(){if(!panel||!cam)return;var p=Ahead(.8f);p.y=cam.transform.position.y-.22f;panel.transform.position=p;var direction=p-cam.transform.position;direction.y=0;if(direction.sqrMagnitude>.001f)panel.transform.rotation=Quaternion.LookRotation(direction);}
+    void RecenterPanel(){if(!panel||!cam)return;var p=Ahead(.55f);p.y=cam.transform.position.y-.12f;panel.transform.position=p;var direction=p-cam.transform.position;direction.y=0;if(direction.sqrMagnitude>.001f)panel.transform.rotation=Quaternion.LookRotation(direction);}
     TextMesh Label(Transform parent,string words,Vector3 position,float size,TextAnchor anchor){var go=new GameObject("Label");go.transform.SetParent(parent,false);go.transform.localPosition=position;var t=go.AddComponent<TextMesh>();if(!font)font=Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");if(font){t.font=font;go.GetComponent<MeshRenderer>().sharedMaterial=font.material;}t.text=words;t.anchor=anchor;t.alignment=TextAlignment.Center;t.characterSize=size;t.fontSize=48;t.color=Color.white;return t;}
     void MakeButton(string caption,float x,float y,System.Action action)=>MakeButton(caption,x,y,action,.37f,.09f);
     void MakeButton(string caption,float x,float y,System.Action action,float w,float h){var go=Visuals.Primitive(PrimitiveType.Cube);go.name=caption;go.transform.SetParent(panel.transform,false);go.transform.localPosition=new Vector3(x,y,0);go.transform.localScale=new Vector3(w,h,.035f);Visuals.Paint(go,new Color(.1f,.3f,.42f),false);go.GetComponent<Collider>().isTrigger=true;go.AddComponent<WorldButton>().action=action;var l=Label(panel.transform,caption,new Vector3(x,y,-.025f),.006f,TextAnchor.MiddleCenter);var fit=l.gameObject.AddComponent<LabelFit>();fit.maxWidth=w*.92f;fit.maxHeight=h*.66f;}
@@ -402,7 +443,9 @@ public sealed class SandboxApp:MonoBehaviour {
         if(models.Busy||files.Length==0)return;message="Importing...";
         Vector3 p=room.ClampInside(Ahead(1.5f));var forward=cam.transform.position-p;forward.y=0;
         message=await models.Load(files[index],p,Quaternion.LookRotation(forward.sqrMagnitude>.001f?forward:Vector3.forward),mode,SandboxSettings.CharacterScale);
+        PlayerPrefs.SetString("last_model",Path.GetFileName(files[index]));PlayerPrefs.Save();
         AfterLoad();
+        if(models.Current){var loaded=message;Direct(c=>{c.Neutral();return c.SetGaze(CharacterDirection.GazeMode.FollowViewer);});message=loaded;}   // standing on the floor, eye contact
     }
     void SpawnDemo(){if(demo){demo.SetActive(false);Destroy(demo);}demo=new GameObject("Physics test objects");var p=Ahead(1.2f);p.y=room.FloorY+.85f;
         for(int i=0;i<3;i++){var o=Visuals.Primitive(i==1?PrimitiveType.Sphere:PrimitiveType.Cube);o.transform.SetParent(demo.transform);o.transform.position=p+new Vector3((i-1)*.22f,i*.09f,0);o.transform.localScale=Vector3.one*.12f;Visuals.Paint(o,new Color(.3f+i*.2f,.7f-i*.15f,.9f));var r=o.AddComponent<Rigidbody>();r.mass=.25f;r.maxDepenetrationVelocity=2f;r.collisionDetectionMode=CollisionDetectionMode.ContinuousDynamic;}

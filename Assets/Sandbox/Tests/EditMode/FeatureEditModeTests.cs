@@ -35,6 +35,20 @@ public class FeatureEditModeTests {
         Assert.AreEqual(PoseLibrary.Placement.Lie, place);
     }
 
+    [Test] public void OverlappingBodyMeshIsHiddenSeparateOneKept() {
+        a = new GameObject("char");
+        SkinnedMeshRenderer Make(string name, Vector3[] v) {
+            var go = new GameObject(name); go.transform.SetParent(a.transform, false);
+            var r = go.AddComponent<SkinnedMeshRenderer>(); var m = new Mesh(); m.vertices = v; r.sharedMesh = m; return r;
+        }
+        var big = new Vector3[2000]; for (int i = 0; i < big.Length; i++) big[i] = new Vector3(i % 40 * .01f, i / 40 * .01f, 0);
+        var overlay = new Vector3[100]; for (int i = 0; i < overlay.Length; i++) overlay[i] = big[i * 7] + new Vector3(0, 0, .001f);
+        var apart = new Vector3[100]; for (int i = 0; i < apart.Length; i++) apart[i] = big[i * 7] + new Vector3(0, 0, .2f);
+        Make("body:main", big); var o = Make("body:main#2", overlay); var p = Make("body:other", apart);
+        Assert.AreEqual(1, SkinShading.HideOverlappingBodyMeshes(a));
+        Assert.IsFalse(o.enabled); Assert.IsTrue(p.enabled);
+    }
+
     [Test] public void MeshKindComesFromConverterPrefix() {
         a = new GameObject("x"); var r = new GameObject("cloth:Shirt").AddComponent<MeshRenderer>(); r.transform.SetParent(a.transform);
         Assert.AreEqual("cloth", CharacterCustomizer.Kind(r));

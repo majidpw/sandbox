@@ -12,7 +12,7 @@ namespace QuestSandbox {
 // names, so Touch, Touch Plus and Touch Pro layouts all resolve.
 public static class XRInput {
     sealed class Hand {
-        public InputAction position, rotation, aimPosition, aimRotation, trigger, grip, stick, menu, primary, tracked;
+        public InputAction position, rotation, aimPosition, aimRotation, trigger, grip, stick, menu, primary, secondary, tracked;
         public Hand(string side) {
             string c = "<XRController>{" + side + "}/";
             position = Make("Vector3", c + "devicePosition");
@@ -25,6 +25,7 @@ public static class XRInput {
             menu = Make("Button", c + "{MenuButton}", c + "menu", c + "menuButton");
             tracked = Make("Button", c + "isTracked");
             primary = Make("Button", c + "{PrimaryButton}", c + "primaryButton");
+            secondary = Make("Button", c + "{SecondaryButton}", c + "secondaryButton");
         }
         static InputAction Make(string type, params string[] bindings) {
             var a = new InputAction(type: InputActionType.PassThrough, expectedControlType: type);
@@ -91,6 +92,15 @@ public static class XRInput {
         if (Bound(h.primary)) return h.primary.ReadValue<float>() > .5f;
         return Legacy(isLeft).TryGetFeatureValue(UnityEngine.XR.CommonUsages.primaryButton, out bool v) && v;
     }
+
+    // Y (left) / B (right).
+    public static bool Secondary(bool isLeft) {
+        var h = Get(isLeft);
+        if (Bound(h.secondary)) return h.secondary.ReadValue<float>() > .5f;
+        return Legacy(isLeft).TryGetFeatureValue(UnityEngine.XR.CommonUsages.secondaryButton, out bool v) && v;
+    }
+    // Aim ray in tracking space (pointer pose, or grip pose when there is none).
+    public static bool TryRay(bool isLeft, out Vector3 pos, out Quaternion rot) => TryAim(isLeft, out pos, out rot) || TryPose(isLeft, out pos, out rot);
 
     // Short device summary for the on-headset status line.
     public static string Describe(bool isLeft) {

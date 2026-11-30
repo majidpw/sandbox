@@ -59,6 +59,16 @@ public static class Visuals {
         return m;
     }
 
+    // See-through colour (menu backgrounds). Sprites/Default is always included in the build.
+    static readonly Dictionary<Color, Material> transparent = new Dictionary<Color, Material>();
+    public static Material Transparent(Color c) {
+        if (transparent.TryGetValue(c, out var m) && m) return m;
+        var sh = Shader.Find("Sprites/Default");
+        m = sh ? new Material(sh) { color = c, name = "Transparent " + ColorUtility.ToHtmlStringRGBA(c) } : Unlit(c);
+        transparent[c] = m;
+        return m;
+    }
+
     public static void Paint(GameObject go, Color c, bool isLit = true) {
         var r = go.GetComponent<Renderer>(); if (r) r.sharedMaterial = isLit ? Lit(c) : Unlit(c);
     }

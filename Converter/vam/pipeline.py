@@ -307,6 +307,21 @@ def dedupe_materials(ch):
 
 
 # ------------------------------------------------------------------ main
+def drop_overlapping_body_meshes(ch, body, tol=.004, share=.8):
+    """VaM can export an extra body-part mesh lying exactly on the main body (same skin materials).
+    Two surfaces in one place z-fight in the headset; such meshes are removed. Returns their names."""
+    others = [m for m in ch.meshes if m is not body and m.kind == 'body' and len(m.vertices) < len(body.vertices)]
+    if not others:
+        return []
+    grid = wt.Grid(np.asarray(body.vertices, np.float64))
+    dropped = []
+    for m in others:
+        _, dist = grid.knn(np.asarray(m.vertices, np.float64), 1)
+        if np.mean(dist[:, 0] < tol) >= share:
+            ch.meshes.remove(m); dropped.append(f'{m.name} ({len(m.vertices)} vertices)')
+    return dropped
+
+
 def run_blender_weights(vertices, triangles, bones, blender):
     heads, tails = wt.bone_segments(bones)
     with tempfile.TemporaryDirectory() as d:
@@ -361,6 +376,10 @@ def _convert(path, out, opts, log, report):
         raise ConversionError('No body mesh in the character export.')
     if not ch.bones:
         raise ConversionError('No skeleton in the character export.')
+    dupes = drop_overlapping_body_meshes(ch, body)
+    if dupes:
+        report['warnings'].append(f"Removed {len(dupes)} duplicate body mesh(es) lying on the skin ({', '.join(dupes)}): "
+                                  'they made the skin flicker and look patchy.')
     report['source'] = {'exporter': ch.exporter, 'meshes': [{'name': m.name, 'kind': m.kind, 'vertices': int(len(m.vertices)),
                         'triangles': int(sum(len(t) for _, t in m.submeshes))} for m in ch.meshes], 'bones': len(ch.bones), 'notes': ch.notes}
     source_snapshot = [(m.vertices.copy(), np.concatenate([t for _, t in m.submeshes]) if m.submeshes else np.zeros((0, 3), int)) for m in ch.meshes]

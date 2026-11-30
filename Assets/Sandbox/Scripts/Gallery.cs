@@ -20,7 +20,8 @@ public sealed class Gallery : MonoBehaviour {
     public static Gallery Open(string title, List<Item> list, Action<int> onPick, Transform near, bool closeOnPick) {
         if (Current) Destroy(Current.gameObject);
         var go = new GameObject("Gallery: " + title);
-        go.transform.SetPositionAndRotation(near.position + near.rotation * new Vector3(0, .05f, -.12f), near.rotation);
+        go.transform.SetPositionAndRotation(near.position + near.rotation * new Vector3(0, .03f, -.03f), near.rotation);
+        go.transform.localScale = Vector3.one * VRUI.MenuScale;
         var g = go.AddComponent<Gallery>();
         g.items = list; g.pick = onPick; g.closeOnPick = closeOnPick;
         g.Build(title); Current = g;
@@ -28,7 +29,7 @@ public sealed class Gallery : MonoBehaviour {
     }
 
     void Build(string title) {
-        Box(transform, new Vector3(.12f, -.02f, .01f), new Vector3(1.24f, .86f, .01f), new Color(.04f, .06f, .08f));
+        VRUI.Rect(transform, new Vector3(.12f, -.02f, .012f), 1.26f, .88f, .04f, VRUI.PanelColor, "Background");
         Text(transform, title, new Vector3(-.17f, .36f, -.01f), .007f, .62f, .06f);
         var preview = Visuals.Primitive(PrimitiveType.Quad); Destroy(preview.GetComponent<Collider>());
         preview.transform.SetParent(transform, false); preview.transform.localPosition = new Vector3(.53f, .05f, -.005f);

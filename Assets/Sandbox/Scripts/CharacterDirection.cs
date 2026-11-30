@@ -90,6 +90,10 @@ public sealed class CharacterDirection : MonoBehaviour {
         if(min<float.MaxValue)transform.position+=Vector3.up*(floor-min);
     }
 
+    // Pose made by hand (pose editor / controller drag) becomes the pose this component re-applies.
+    public void CommitPose(){if(!IsStatic)return;for(int i=1;i<posedLocal.Length;i++)if(map.Bones[i])posedLocal[i]=map.Bones[i].localRotation;}
+    // Puts the character back on the floor (after carrying it with the grip).
+    public void Settle(){float floor=Floor!=null?Floor():transform.position.y;if(ragdoll)ragdoll.GroundFor(2f,floor);else GroundStatic(floor);}
     public string Neutral(){
         reach=ReachMode.None;reachWeight=0;gaze=GazeMode.Neutral;
         if(ragdoll){ragdoll.ResetPose();ragdoll.SetLying(false);ragdoll.GroundFor(2f,Floor!=null?Floor():0f);return "Rest pose targets and neutral gaze restored.";}

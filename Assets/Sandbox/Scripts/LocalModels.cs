@@ -54,6 +54,7 @@ public sealed class LocalModels : MonoBehaviour {
             next=new GltfImport(); if(!await next.LoadGltfBinary(data,null,Import))throw new InvalidDataException("glTFast could not read the file");
             candidate=new GameObject(Path.GetFileNameWithoutExtension(path));candidate.transform.SetPositionAndRotation(position,rotation);candidate.transform.localScale=Vector3.one*Mathf.Clamp(scale,SandboxSettings.MinScale,SandboxSettings.MaxScale);
             if(!await next.InstantiateMainSceneAsync(candidate.transform))throw new InvalidDataException("Scene instantiation failed");
+            int dupes=SkinShading.HideOverlappingBodyMeshes(candidate);
             int skinMats=SkinShading.Apply(candidate);
             var rs=candidate.GetComponentsInChildren<Renderer>(); if(rs.Length==0)throw new InvalidDataException("No renderers in imported scene");
             Bounds b=rs[0].bounds;foreach(var r in rs)b.Encapsulate(r.bounds);
@@ -69,6 +70,7 @@ public sealed class LocalModels : MonoBehaviour {
             if(rig){float minY=float.MaxValue;foreach(var col in candidate.GetComponentsInChildren<Collider>())minY=Mathf.Min(minY,col.bounds.min.y);
                 if(minY<position.y+.005f)rig.Lift(position.y+.005f-minY);}
             if(skinMats>0)note+=$"\nRealistic skin shading on {skinMats} material(s).";
+            if(dupes>0)note+=$"\nHid {dupes} duplicate body mesh(es) lying on the skin (re-convert to remove).";
             int springs=0;
             if(!overBudget){
                 var ragdoll=candidate.GetComponent<RagdollController>();

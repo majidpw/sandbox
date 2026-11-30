@@ -13,17 +13,17 @@ namespace QuestSandbox {
 // Poses can be saved by name and loaded again (Poses/*.json, local rotations of the 12 bodies).
 [DefaultExecutionOrder(200)]   // after CharacterDirection / IdleLife, so the handles win
 public sealed class PoseEditor : MonoBehaviour {
-    enum H { Head, Hips, LeftHand, RightHand, LeftFoot, RightFoot, LeftElbow, RightElbow, LeftKnee, RightKnee }
+    public enum H { Head, Hips, LeftHand, RightHand, LeftFoot, RightFoot, LeftElbow, RightElbow, LeftKnee, RightKnee }
     static readonly Color[] Colors = { new Color(.3f, .85f, 1f), new Color(1f, .35f, .8f), new Color(1f, .62f, .2f), new Color(1f, .62f, .2f),
         new Color(.35f, .95f, .45f), new Color(.35f, .95f, .45f), new Color(1f, .9f, .3f), new Color(1f, .9f, .3f), new Color(1f, .9f, .3f), new Color(1f, .9f, .3f) };
     HumanoidMap map; RagdollController rag; Transform leftFoot, rightFoot;
     readonly Transform[] handles = new Transform[10];
     readonly Grabbable[] grabs = new Grabbable[10];
-    Vector3 lastHips; bool active;
-    public bool Active => active;
+    Vector3 lastHips; bool active, visible; H? dragging;
+    public bool Active => active && visible;
     public static string PoseFolder => Path.Combine(Application.persistentDataPath, "Poses");
 
-    public string Toggle() { if (active) { Hide(); return "Pose editor off (the pose is kept)."; } return Show(); }
+    public string Toggle() { if (active && visible) { Hide(); return "Pose editor off (the pose is kept)."; } return Show(); }
 
     public string Show() {
         map = HumanoidMap.Build(gameObject); rag = GetComponent<RagdollController>();
@@ -31,12 +31,34 @@ public sealed class PoseEditor : MonoBehaviour {
         if (rag && rag.Mode != PhysicsMode.PoseSprings) return "Pose editor works in Static or Pose physics mode.";
         leftFoot = Child(map[Body.LeftShin]); rightFoot = Child(map[Body.RightShin]);
         for (int i = 0; i < handles.Length; i++) if (!handles[i]) Create((H)i);
-        SnapHandlesToBody(); active = true;
-        foreach (var h in handles) h.gameObject.SetActive(true);
+        if (!active) SnapHandlesToBody();
+        active = true; visible = true;
+        foreach (var h in handles) { h.gameObject.SetActive(true); h.GetComponent<Renderer>().enabled = true; }
         return "Pose editor: grab the coloured handles (hands orange, feet green, head blue, hips pink, elbows/knees yellow).";
     }
 
-    public void Hide() { active = false; foreach (var h in handles) if (h) h.gameObject.SetActive(false); }
+    // Keeps the pose: static rigs hand their bone rotations to CharacterDirection (which re-applies them
+    // every frame); physics rigs keep the last joint targets.
+    public void Hide() {
+        if (active && !rag) { var dir = GetComponent<CharacterDirection>(); if (dir) dir.CommitPose(); }
+        active = false; visible = false; dragging = null; pinnedHandles.Clear();
+        foreach (var h in handles) if (h) h.gameObject.SetActive(false);
+    }
+
+    // ---- direct control from the right controller (hold trigger on a body part): no handles shown.
+    public bool BeginDrag(H which) {
+        if (!active) {
+            var msg = Show();
+            if (!active) return false;
+            visible = false; foreach (var h in handles) h.GetComponent<Renderer>().enabled = false;
+            _ = msg;
+        }
+        dragging = which; pinnedHandles.Add(which);
+        return true;
+    }
+    public Vector3 HandlePosition(H which) => handles[(int)which] ? handles[(int)which].position : transform.position;
+    public void DragTo(Vector3 p) { if (dragging.HasValue) SetHandle((int)dragging.Value, p); }
+    public void EndDrag() { dragging = null; if (!visible) Hide(); }
     void OnDestroy() { foreach (var h in handles) if (h) Destroy(h.gameObject); }
 
     void Create(H which) {
@@ -75,7 +97,7 @@ public sealed class PoseEditor : MonoBehaviour {
 
     void SetHandle(int i, Vector3 p) { var g = grabs[i]; g.Body.position = p; handles[i].position = p; }
     Vector3 Facing() { var r = RestPose.BodyFrame(map, transform, out _, out _, out var f) ? transform.rotation * f : transform.forward; return r; }
-    bool Held(H h) => grabs[(int)h] && grabs[(int)h].Held;
+    bool Held(H h) => (grabs[(int)h] && grabs[(int)h].Held) || dragging == h;
 
     void LateUpdate() {
         if (!active || map == null) return;

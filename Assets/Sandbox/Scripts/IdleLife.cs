@@ -77,7 +77,7 @@ public sealed class IdleLife : MonoBehaviour {
 
     void BodyIdle(float t, float breathe) {
         bool gazeFree = !direction || direction.Gaze == CharacterDirection.GazeMode.Neutral;
-        if (t >= nextGlance) { glance = new Vector2(Random.Range(-25f, 25f), Random.Range(-8f, 6f)); glanceEnd = t + Random.Range(1.2f, 2.5f); nextGlance = t + Random.Range(6f, 14f); }
+        if (t >= nextGlance) { glance = new Vector2(Random.Range(-25f, 25f), Random.Range(-8f, 6f)); glanceEnd = t + Random.Range(1.2f, 2.5f); nextGlance = t + Random.Range(5f, 11f); }
         var g = t < glanceEnd ? glance : Vector2.zero;
         // A hand coming close to the face draws a look (bounded, eased; gaze modes still take priority).
         var head = map != null ? map[Body.Head] : null;
@@ -92,15 +92,23 @@ public sealed class IdleLife : MonoBehaviour {
             }
         }
         glanceNow = Vector2.Lerp(glanceNow, g, 1 - Mathf.Exp(-2.5f * Time.deltaTime));
-        float slow = t * .08f, mid = t * .23f;
-        Set(Body.Hips, Quaternion.Euler(N(slow, 1) * 1.2f, N(slow, 2) * 2f, N(slow, 3) * 2.2f));       // weight shift
-        Set(Body.Spine, Quaternion.Euler(-breathe * 1.4f + N(mid, 4) * .8f, N(slow, 5) * 1.5f, -N(slow, 3) * 1.4f));
-        Set(Body.Chest, Quaternion.Euler(-breathe * 2.2f, N(mid, 6) * 1.2f, 0));
-        if (gazeFree) Set(Body.Head, Quaternion.Euler(glanceNow.y + N(mid, 7) * 3f, glanceNow.x + N(mid, 8) * 5f, N(slow, 9) * 2f));
-        Set(Body.LeftUpperArm, Quaternion.Euler(N(mid, 10) * 3f, 0, N(mid, 11) * 2f + breathe * .8f));
-        Set(Body.RightUpperArm, Quaternion.Euler(N(mid, 12) * 3f, 0, -N(mid, 13) * 2f - breathe * .8f));
-        Set(Body.LeftForearm, Quaternion.Euler(N(mid, 14) * 2.5f, 0, 0));
-        Set(Body.RightForearm, Quaternion.Euler(N(mid, 15) * 2.5f, 0, 0));
+        float slow = t * .08f, mid = t * .23f, fast = t * .5f;
+        // Weight shift: the body sways over one leg, that knee straightens and the other bends a little.
+        float shift = N(slow, 1);                                        // -1 .. 1: left .. right
+        float softL = Mathf.Max(0, shift) * 7f + 1.5f, softR = Mathf.Max(0, -shift) * 7f + 1.5f;
+        Set(Body.Hips, Quaternion.Euler(N(slow, 2) * 2f, N(slow, 3) * 3f, shift * 3.5f));
+        Set(Body.Spine, Quaternion.Euler(-breathe * 2.4f + N(mid, 4) * 1.2f, N(slow, 5) * 2.5f, -shift * 2.5f));
+        Set(Body.Chest, Quaternion.Euler(-breathe * 3.6f, N(mid, 6) * 2f, -shift * 1.2f));
+        if (gazeFree) Set(Body.Head, Quaternion.Euler(glanceNow.y + N(mid, 7) * 4f, glanceNow.x + N(mid, 8) * 7f, N(slow, 9) * 3f + shift * 2f));
+        Set(Body.LeftThigh, Quaternion.Euler(-softL * .5f, 0, 0));
+        Set(Body.LeftShin, Quaternion.Euler(softL, 0, 0));
+        Set(Body.RightThigh, Quaternion.Euler(-softR * .5f, 0, 0));
+        Set(Body.RightShin, Quaternion.Euler(softR, 0, 0));
+        // Arms: relaxed swing that follows breathing and the weight shift, plus small fidgets.
+        Set(Body.LeftUpperArm, Quaternion.Euler(N(mid, 10) * 5f + shift * 2f, N(fast, 16) * 1.5f, N(mid, 11) * 3.5f + breathe * 1.5f));
+        Set(Body.RightUpperArm, Quaternion.Euler(N(mid, 12) * 5f - shift * 2f, N(fast, 17) * 1.5f, -N(mid, 13) * 3.5f - breathe * 1.5f));
+        Set(Body.LeftForearm, Quaternion.Euler(N(mid, 14) * 6f + 3f, 0, 0));
+        Set(Body.RightForearm, Quaternion.Euler(N(mid, 15) * 6f + 3f, 0, 0));
     }
 
     void Set(Body b, Quaternion offset) {

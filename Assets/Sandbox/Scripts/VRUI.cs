@@ -8,7 +8,7 @@ namespace QuestSandbox {
 // tabs and crisp text. No extra packages: meshes are generated, interaction goes through WorldButton /
 // WorldSlider and HandContacts' pointer.
 public static class VRUI {
-    public static readonly Color PanelColor = new Color(.055f, .07f, .09f), Card = new Color(.09f, .12f, .15f),
+    public static readonly Color PanelColor = new Color(.04f, .055f, .07f, .78f), Card = new Color(.1f, .13f, .17f, .85f),
         ButtonColor = new Color(.13f, .2f, .27f), HoverColor = new Color(.2f, .42f, .58f), Accent = new Color(.22f, .62f, .86f),
         OnColor = new Color(.2f, .75f, .45f), OffColor = new Color(.32f, .36f, .4f), TextColor = new Color(.92f, .95f, .98f),
         Dim = new Color(.62f, .7f, .78f);
@@ -41,9 +41,10 @@ public static class VRUI {
     public static GameObject Rect(Transform parent, Vector3 pos, float w, float h, float r, Color color, string name = "Rect") {
         var go = new GameObject(name); go.transform.SetParent(parent, false); go.transform.localPosition = pos;
         go.AddComponent<MeshFilter>().sharedMesh = RoundedRect(w, h, r);
-        go.AddComponent<MeshRenderer>().sharedMaterial = Visuals.Unlit(color);
+        go.AddComponent<MeshRenderer>().sharedMaterial = color.a < .999f ? Visuals.Transparent(color) : Visuals.Unlit(color);
         return go;
     }
+    public const float MenuScale = .62f;   // world size of menus (1 = designed size)
 
     public static TextMesh Text(Transform parent, string words, Vector3 pos, float size, float maxW, float maxH, TextAnchor anchor = TextAnchor.MiddleCenter, Color? color = null) {
         var go = new GameObject("Text"); go.transform.SetParent(parent, false); go.transform.localPosition = pos;

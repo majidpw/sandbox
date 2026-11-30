@@ -203,11 +203,23 @@ class PipelineTest(unittest.TestCase):
         extra.submeshes = [(extra.submeshes[0][0], np.array([[0, 1, 2]]))]
         extra.base_neutral = extra.base_morphed = extra.uv_neutral = None; extra.morph_targets = []
         extra.kind = 'body'; extra.name = ch.body.name   # same GLB name 'body:<name>'
+        extra.vertices = extra.vertices + np.array([0, 0, .05], np.float32)   # separate surface (not an overlay)
         ch.meshes.append(extra)
         p = self.dir / 'dupe.qsx.json'; p.write_bytes(qsx.dump(ch))
         r = pipeline.convert(p, self.dir / 'out' / 'dupe.glb', pipeline.Options(weights='envelope', previews=False))
         self.assertEqual(r['status'], 'ok', r.get('error'))
         self.assertEqual(r['validation']['max_position_roundtrip_error_m'] < 1e-4, True)
+
+    def test_overlapping_body_mesh_is_removed(self):
+        from copy import deepcopy
+        ch = qsx.load(self.qsx)
+        extra = deepcopy(ch.body); keep = np.arange(0, len(extra.vertices), 7)
+        extra.vertices = extra.vertices[keep] + 1e-4; extra.uv = extra.uv[keep]; extra.normals = None
+        extra.submeshes = [(extra.submeshes[0][0], np.array([[0, 1, 2]]))]
+        extra.base_neutral = extra.base_morphed = extra.uv_neutral = None; extra.morph_targets = []; extra.name = 'overlay'
+        ch.meshes.append(extra)
+        self.assertEqual(len(pipeline.drop_overlapping_body_meshes(ch, ch.body)), 1)
+        self.assertNotIn(extra, ch.meshes)
 
     def test_duplicate_materials_are_merged(self):
         from copy import deepcopy
