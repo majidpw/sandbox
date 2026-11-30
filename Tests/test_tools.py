@@ -42,6 +42,15 @@ class TransferTest(unittest.TestCase):
         self.adb.delete('Robot.glb')
         self.assertEqual(self.adb.list_models(), [])
 
+    def test_thumbnail_travels_with_glb(self):
+        import shutil
+        glb = pathlib.Path(self.tmp.name) / 'Yen.quest.glb'; shutil.copy(ROOT / 'Samples/Robot.glb', glb)
+        from PIL import Image
+        Image.new('RGB', (8, 8)).save(glb.with_suffix('.thumb.png'))
+        r = self.adb.push(glb, 'outfit')
+        self.assertTrue((self.dev / transfer.REMOTE.lstrip('/') / 'Outfits' / 'Yen.quest.thumb.png').is_file())
+        self.assertTrue(r['thumbnail'].endswith('Outfits/Yen.quest.thumb.png'))
+
     def test_push_outfit_and_overlay_subfolders(self):
         self.adb.push(ROOT / 'Samples/Robot.glb', 'outfit')
         self.assertTrue((self.dev / transfer.REMOTE.lstrip('/') / 'Outfits' / 'Robot.glb').is_file())

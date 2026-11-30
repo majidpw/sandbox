@@ -46,7 +46,8 @@ public sealed class SandboxApp:MonoBehaviour {
         if(!cam)return;
         avgFrame=Mathf.Lerp(avgFrame,Time.unscaledDeltaTime,.05f);
         worstFrame=Mathf.Max(worstFrame,Time.unscaledDeltaTime);if(Time.unscaledTime>worstReset){worstReset=Time.unscaledTime+5;worstFrame=Time.unscaledDeltaTime;}
-        bool menu=XRInput.Menu(true);if(menu&&!lastMenu)RecenterPanel();lastMenu=menu;
+        bool menu=XRInput.Menu(true);if(menu&&!lastMenu)ToggleMenu();lastMenu=menu;
+        UpdateMenuBubble();
         MoveWithSticks();
         if(Time.unscaledTime>originCheck){originCheck=Time.unscaledTime+2;inputs.Clear();SubsystemManager.GetSubsystems(inputs);foreach(var sub in inputs)if(sub.running&&sub.GetTrackingOriginMode()!=TrackingOriginModeFlags.Floor)sub.TrySetTrackingOriginMode(TrackingOriginModeFlags.Floor);}
         if(Time.unscaledTime>nextScan){nextScan=Time.unscaledTime+3;if(!models.Busy)Refresh();}
@@ -115,6 +116,7 @@ public sealed class SandboxApp:MonoBehaviour {
         panel=new GameObject("Control panel");panel.transform.position=new Vector3(0,1.35f,.8f);panel.transform.rotation=Quaternion.identity;
         status=Label(panel.transform,"",new Vector3(0,.25f,-.03f),.005f,TextAnchor.MiddleCenter);status.color=Color.white;var sf=status.gameObject.AddComponent<LabelFit>();sf.maxWidth=.8f;sf.maxHeight=.2f;
         var back=Visuals.Primitive(PrimitiveType.Cube);back.name="Status background";Destroy(back.GetComponent<Collider>());back.transform.SetParent(panel.transform,false);back.transform.localPosition=new Vector3(0,.25f,.005f);back.transform.localScale=new Vector3(.82f,.21f,.01f);Visuals.Paint(back,new Color(.05f,.07f,.09f),false);
+        MakeButton("Hide menu",.31f,.39f,ToggleMenu,.2f,.055f);
         switch(page){
         case Page.Character:
             MakeButton("Face me",-.21f,.08f,()=>Direct(c=>c.Turn(0)));MakeButton("Face away",.21f,.08f,()=>Direct(c=>c.Turn(180)));
@@ -139,7 +141,7 @@ public sealed class SandboxApp:MonoBehaviour {
             MakeButton("Main menu",0,-.92f,()=>SwitchPage(Page.Main));
             break;
         case Page.Appearance:
-            MakeButton("Next outfit",-.21f,.08f,()=>CycleAttachment("outfit",1));MakeButton("Next hair",.21f,.08f,()=>CycleAttachment("hair",1));
+            MakeButton("Outfits…",-.21f,.08f,()=>OpenAttachmentGallery("outfit"));MakeButton("Hair…",.21f,.08f,()=>OpenAttachmentGallery("hair"));
             MakeButton("Next accessory",-.21f,-.045f,()=>Custom(c=>{accessoryIndex++;var a=c.Accessories();return a.Count==0?"No accessory layers on this outfit.":$"Accessory: {a[accessoryIndex%a.Count].gameObject.name.Split(':').Last()}";}));
             MakeButton("Show/hide accessory",.21f,-.045f,()=>Custom(c=>c.ToggleAccessory(accessoryIndex)));
             MakeButton("Skin tone",-.21f,-.17f,()=>Custom(c=>c.NextSkinTone()));MakeButton("Hair colour",.21f,-.17f,()=>Custom(c=>c.NextHairColor()));
@@ -178,7 +180,7 @@ public sealed class SandboxApp:MonoBehaviour {
         default:
             MakeButton("Previous",-.21f,.08f,()=>{if(files.Length>0)index=(index+files.Length-1)%files.Length;});
             MakeButton("Next",.21f,.08f,()=>{if(files.Length>0)index=(index+1)%files.Length;});
-            MakeButton("Load GLB",-.21f,-.045f,LoadSelected);MakeButton("Refresh",.21f,-.045f,Refresh);
+            MakeButton("Load GLB",-.21f,-.045f,LoadSelected);MakeButton("Choose model…",.21f,-.045f,OpenModelGallery);
             MakeButton("Passthrough",-.21f,-.17f,()=>{passthrough=!passthrough;arCamera.enabled=passthrough;cam.backgroundColor=passthrough?Color.clear:new Color(.07f,.1f,.15f,1);});
             MakeButton("Physics mode",.21f,-.17f,CycleMode);
             MakeButton("Remove",-.21f,-.295f,()=>{if(!models.Busy)models.Clear();});MakeButton("Reset demo",.21f,-.295f,SpawnDemo);
@@ -191,7 +193,44 @@ public sealed class SandboxApp:MonoBehaviour {
         RecenterPanel();
     }
 
-    void SwitchPage(Page next){page=next;if(panel){panel.SetActive(false);Destroy(panel);}CreatePanel();}
+    // ---- menu visibility: left menu button, the "Hide menu" button, or the floating "Menu" bubble
+    //      that follows the left hand/controller while the panel is hidden.
+    bool menuHidden; GameObject menuBubble;
+    void ToggleMenu(){
+        menuHidden=!menuHidden;
+        if(panel)panel.SetActive(!menuHidden);
+        if(menuHidden){if(Gallery.Current)Destroy(Gallery.Current.gameObject);}else RecenterPanel();
+        if(!menuBubble){
+            menuBubble=Visuals.Primitive(PrimitiveType.Sphere);menuBubble.name="Menu bubble";menuBubble.transform.localScale=Vector3.one*.045f;
+            Visuals.Paint(menuBubble,new Color(.25f,.65f,.85f),false);menuBubble.GetComponent<Collider>().isTrigger=true;menuBubble.AddComponent<WorldButton>().action=()=>{if(menuHidden)ToggleMenu();};
+            var t=Label(menuBubble.transform,"Menu",new Vector3(0,.9f,0),.06f,TextAnchor.MiddleCenter);t.characterSize=.08f;
+        }
+        menuBubble.SetActive(menuHidden);
+    }
+    void UpdateMenuBubble(){
+        if(!menuBubble||!menuHidden)return;
+        var palm=hands[0]?hands[0].PalmPosition:null;
+        var target=palm.HasValue?palm.Value+Vector3.up*.09f:cam.transform.position+cam.transform.forward*.45f-cam.transform.up*.25f;
+        menuBubble.transform.position=Vector3.Lerp(menuBubble.transform.position,target,1-Mathf.Exp(-12f*Time.deltaTime));
+        var look=menuBubble.transform.position-cam.transform.position;if(look.sqrMagnitude>1e-4f)menuBubble.transform.rotation=Quaternion.LookRotation(look);
+    }
+
+    // ---- galleries with previews
+    void OpenModelGallery(){
+        Refresh();
+        var items=files.Select(f=>new Gallery.Item{Label=Path.GetFileNameWithoutExtension(f),File=f}).ToList();
+        Gallery.Open("Choose a character",items,i=>{index=i;LoadSelected();},panel.transform,true);
+    }
+    void OpenAttachmentGallery(string kind){
+        if(models.Busy||!models.Current){message="Load a character first.";return;}
+        var list=models.ListIn(kind=="hair"?models.HairFolder:models.OutfitFolder);
+        var items=new List<Gallery.Item>{new Gallery.Item{Label="Built-in "+kind}};
+        items.AddRange(list.Select(f=>new Gallery.Item{Label=Path.GetFileNameWithoutExtension(f),File=f}));
+        if(list.Length==0)message=$"No {kind} GLBs yet: send them with ModelTransfer ({(kind=="hair"?"Send hair…":"Send outfit…")}).";
+        Gallery.Open(kind=="hair"?"Hair":"Outfits",items,i=>SelectAttachment(kind,i),panel.transform,false);
+    }
+
+    void SwitchPage(Page next){if(Gallery.Current)Destroy(Gallery.Current.gameObject);page=next;if(panel){panel.SetActive(false);Destroy(panel);}CreatePanel();}
     void CycleMode(){mode=mode switch{PhysicsMode.Static=>PhysicsMode.PoseSprings,PhysicsMode.PoseSprings=>PhysicsMode.ActiveRagdoll,PhysicsMode.ActiveRagdoll=>PhysicsMode.PassiveRagdoll,_=>PhysicsMode.Static};message="Reload model to apply physics mode "+mode+".";}
     void Muscle(float delta){SandboxSettings.MuscleStrength=Mathf.Round((SandboxSettings.MuscleStrength+delta)*10)/10f;message=$"Muscle strength {SandboxSettings.MuscleStrength*100:F0}% (pose springs / active ragdoll).";}
     void Recover(){if(!models.Current){message="Load a character first.";return;}var r=models.Current.GetComponent<RagdollController>();if(!r){message="Static model: nothing to recover.";return;}r.Recover();message="Recovering to rest pose.";}
@@ -211,13 +250,18 @@ public sealed class SandboxApp:MonoBehaviour {
     }
 
     // Outfit / hair: index 0 = the character's built-in set, then files in Models/Outfits or Models/Hair.
-    async void CycleAttachment(string kind,int step){
+    void CycleAttachment(string kind,int step){
+        if(models.Busy||!models.Current){message="Load a character first.";return;}
+        var list=models.ListIn(kind=="hair"?models.HairFolder:models.OutfitFolder);
+        int count=list.Length+1;
+        SelectAttachment(kind,((kind=="hair"?hairIndex:outfitIndex)+step+count)%count);
+    }
+    async void SelectAttachment(string kind,int i){
         if(models.Busy||!models.Current){message="Load a character first.";return;}
         var c=models.Current.GetComponent<CharacterCustomizer>();
         var list=models.ListIn(kind=="hair"?models.HairFolder:models.OutfitFolder);
-        int count=list.Length+1;
-        if(kind=="hair")hairIndex=(hairIndex+step+count)%count;else outfitIndex=(outfitIndex+step+count)%count;
-        int i=kind=="hair"?hairIndex:outfitIndex;
+        if(i<0||i>list.Length)return;
+        if(kind=="hair")hairIndex=i;else outfitIndex=i;
         if(i==0){message=c.UseBuiltIn(kind);if(list.Length==0)message+=$" (copy {kind} GLBs to Models/{(kind=="hair"?"Hair":"Outfits")})";return;}
         message="Loading "+Path.GetFileName(list[i-1])+"…";
         message=await models.LoadAttachment(list[i-1],kind);
@@ -295,7 +339,8 @@ public sealed class SandboxApp:MonoBehaviour {
 
     void RecenterPanel(){if(!panel||!cam)return;var p=Ahead(.8f);p.y=cam.transform.position.y-.22f;panel.transform.position=p;var direction=p-cam.transform.position;direction.y=0;if(direction.sqrMagnitude>.001f)panel.transform.rotation=Quaternion.LookRotation(direction);}
     TextMesh Label(Transform parent,string words,Vector3 position,float size,TextAnchor anchor){var go=new GameObject("Label");go.transform.SetParent(parent,false);go.transform.localPosition=position;var t=go.AddComponent<TextMesh>();if(!font)font=Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");if(font){t.font=font;go.GetComponent<MeshRenderer>().sharedMaterial=font.material;}t.text=words;t.anchor=anchor;t.alignment=TextAlignment.Center;t.characterSize=size;t.fontSize=48;t.color=Color.white;return t;}
-    void MakeButton(string caption,float x,float y,System.Action action){var go=Visuals.Primitive(PrimitiveType.Cube);go.name=caption;go.transform.SetParent(panel.transform,false);go.transform.localPosition=new Vector3(x,y,0);go.transform.localScale=new Vector3(.37f,.09f,.035f);Visuals.Paint(go,new Color(.1f,.3f,.42f),false);go.GetComponent<Collider>().isTrigger=true;go.AddComponent<WorldButton>().action=action;var l=Label(panel.transform,caption,new Vector3(x,y,-.025f),.006f,TextAnchor.MiddleCenter);var fit=l.gameObject.AddComponent<LabelFit>();fit.maxWidth=.34f;fit.maxHeight=.06f;}
+    void MakeButton(string caption,float x,float y,System.Action action)=>MakeButton(caption,x,y,action,.37f,.09f);
+    void MakeButton(string caption,float x,float y,System.Action action,float w,float h){var go=Visuals.Primitive(PrimitiveType.Cube);go.name=caption;go.transform.SetParent(panel.transform,false);go.transform.localPosition=new Vector3(x,y,0);go.transform.localScale=new Vector3(w,h,.035f);Visuals.Paint(go,new Color(.1f,.3f,.42f),false);go.GetComponent<Collider>().isTrigger=true;go.AddComponent<WorldButton>().action=action;var l=Label(panel.transform,caption,new Vector3(x,y,-.025f),.006f,TextAnchor.MiddleCenter);var fit=l.gameObject.AddComponent<LabelFit>();fit.maxWidth=w*.92f;fit.maxHeight=h*.66f;}
     async void LoadSelected(){
         if(models.Busy||files.Length==0)return;message="Importing...";
         Vector3 p=room.ClampInside(Ahead(1.5f));var forward=cam.transform.position-p;forward.y=0;

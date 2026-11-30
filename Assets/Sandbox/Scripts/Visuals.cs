@@ -48,6 +48,17 @@ public static class Visuals {
         return go;
     }
 
+    static readonly Dictionary<Texture, Material> textured = new Dictionary<Texture, Material>();
+    static readonly int BaseTexture = Shader.PropertyToID("baseColorTexture");
+    // Unlit material showing a picture (gallery thumbnails).
+    public static Material Textured(Texture tex) {
+        if (textured.TryGetValue(tex, out var m) && m) return m;
+        m = new Material(Unlit(Color.white)) { name = "Picture " + tex.name };
+        if (m.HasProperty(BaseTexture)) m.SetTexture(BaseTexture, tex); else m.mainTexture = tex;
+        textured[tex] = m;
+        return m;
+    }
+
     public static void Paint(GameObject go, Color c, bool isLit = true) {
         var r = go.GetComponent<Renderer>(); if (r) r.sharedMaterial = isLit ? Lit(c) : Unlit(c);
     }

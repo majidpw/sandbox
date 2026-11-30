@@ -130,6 +130,7 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual({m['material']: m['alpha_mode'] for m in r['materials']}['Cornea'], 'BLEND')
         self.assertEqual({m['material']: m['alpha_mode'] for m in r['materials']}['Hair'], 'MASK')
         self.assertTrue(pathlib.Path(r['preview']).is_file())
+        self.assertTrue(pathlib.Path(r['thumbnail']).is_file())
         self.assertIn('Measured results', pathlib.Path(r['output'] + '.report.md').read_text())
 
     def test_character_faces_plus_z_on_floor(self):

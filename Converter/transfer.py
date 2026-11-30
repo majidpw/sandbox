@@ -120,6 +120,11 @@ class Adb:
         if size != str(path.stat().st_size):
             raise TransferError(f'Size check failed for {name} (device reports {size or "nothing"}).')
         report['remote'] = f'{folder}/{name}'
+        thumb = path.with_suffix('.thumb.png')   # gallery picture written by the converter
+        if kind != 'overlay' and thumb.is_file() and thumb.stat().st_size < 8 * 1024 * 1024:
+            tname = safe_name(pathlib.Path(name).with_suffix('.thumb.png').name)
+            self.run('push', str(thumb), f'{folder}/{tname}', check_rc=False)
+            report['thumbnail'] = f'{folder}/{tname}'
         return report
 
     def delete(self, name):

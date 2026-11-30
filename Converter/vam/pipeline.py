@@ -614,6 +614,8 @@ def _convert(path, out, opts, log, report):
         _, src_side = preview.render(src_parts, view='side', bounds=(lo, hi))
         _, out_side = preview.render(out_parts, view='side', bounds=(lo, hi))
         preview.side_by_side(src_img, out_img).save(out.with_suffix('.preview.png'))
+        out_img.save(out.with_suffix('.thumb.png'))   # picture for the Quest app's model/outfit gallery
+        report['thumbnail'] = str(out.with_suffix('.thumb.png'))
         validation['silhouette_iou_front'] = round(preview.iou(src_mask, out_mask), 4)
         validation['silhouette_iou_side'] = round(preview.iou(src_side, out_side), 4)
         report['preview'] = str(out.with_suffix('.preview.png'))
