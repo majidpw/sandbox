@@ -127,3 +127,23 @@ tone come from the chosen presets. Characters are adults, and real people's like
 game, CGI, AI-generated) are matched as closely as your installed face morphs allow, plus hair, outfit, colours and
 body. Photos of real people are used as a style reference only. Characters must be adults. Needs a vision-capable
 model: Claude, or a local vision model such as qwen3-vl (text-only local models ignore the picture).
+
+### Two AI slots
+*Text AI* is used when there is no picture (default: local Ollama `qwen36:latest`), *Vision AI* when a picture is
+attached (default: `huihui_ai/qwen3-vl-abliterated:30b`). Each slot has its own type (`local` or `claude`), server
+and model, editable in the tab and remembered. CLI: `--backend`, `--model`, `--vision-model`, `--local-url`.
+
+### Fit to picture (face and body, fictional characters only)
+Runs after the first VaM export when a picture is attached, **"This is a fictional character"** is ticked
+(CLI `--fictional`) **and** the AI also classified the picture as fictional. Real-person photos are never fitted.
+- Face, realistic/CGI: MediaPipe finds 468 face points on the picture and on an offline render of the exported
+  face; the installed face morphs (eyes, nose, lips, jaw, cheeks, brows...) are solved to match the points (scale,
+  rotation and position of the picture are ignored). Front-facing pictures work best.
+- Face, anime/stylised (no face detected): the Vision AI compares the picture with the render for 6/12/24
+  rounds (Effort quick/normal/best) and moves the face sliders; the best-scored round is kept.
+- Body (picture shows head to feet): silhouette widths at chest, waist, hips and thighs relative to height are
+  matched with the installed body morphs. Loose clothing in the picture makes this approximate.
+Every value stays inside the morph's range with a gentle pull towards the starting look. Results: fitted values
+in the VaM preset, `<Name>.quest.fit.png` (reference / before / after) and the before/after error in the report.
+Face-only changes are applied directly; body changes trigger a second VaM export so clothing follows the shape.
+How close it gets depends on the face/body morph packs installed in VaM.

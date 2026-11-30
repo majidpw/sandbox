@@ -61,11 +61,17 @@ jobs:
         run: |
           # --add-data is resolved relative to --specpath, so pass absolute source paths.
           python ..\Tools\package_vam_plugin.py ..\build | Out-Null      # bundled so automatic mode can install it
+          # MediaPipe face/pose models for the AI creator's face and body fitting (Apache-2.0, bundled so no download at runtime).
+          New-Item -ItemType Directory -Force models | Out-Null
+          foreach ($m in @('face_landmarker/face_landmarker/float16/1/face_landmarker.task', 'pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task')) {
+            Invoke-WebRequest -Uri ('https://storage.googleapis.com/mediapipe-models/' + $m) -OutFile ('models\' + (Split-Path $m -Leaf))
+          }
+          $d4 = (Resolve-Path 'models').Path + ';models'
           $d3 = (Resolve-Path '..\build\QuestSandbox.QuestExport.5.var').Path + ';.'
           $d1 = (Resolve-Path 'blender_export.py').Path + ';.'
           $d2 = (Resolve-Path 'blender_weights.py').Path + ';.'
-          $common = @('--noconfirm', '--clean', '--onefile', '--add-data', $d1, '--add-data', $d2, '--add-data', $d3, '--distpath', '..\dist', '--workpath', '..\build\pyi', '--specpath', '..\build\pyi')
-          $vam = @('--collect-submodules', 'vam', '--hidden-import', 'vam_gui', '--hidden-import', 'ai_gui', '--collect-submodules', 'anthropic', '--hidden-import', 'PIL.ImageTk', '--collect-all', 'tkinterdnd2')
+          $common = @('--noconfirm', '--clean', '--onefile', '--add-data', $d1, '--add-data', $d2, '--add-data', $d3, '--add-data', $d4, '--distpath', '..\dist', '--workpath', '..\build\pyi', '--specpath', '..\build\pyi')
+          $vam = @('--collect-submodules', 'vam', '--hidden-import', 'vam_gui', '--hidden-import', 'ai_gui', '--collect-submodules', 'anthropic', '--collect-all', 'mediapipe', '--hidden-import', 'PIL.ImageTk', '--collect-all', 'tkinterdnd2')
           foreach ($spec in @(@('--windowed','ModelConverter','modelconverter.py'), @('--console','ModelConverterCLI','modelconverter.py'),
                               @('--windowed','ModelTransfer','transfer.py'), @('--console','ModelTransferCLI','transfer.py'))) {
             $extra = if ($spec[2] -eq 'modelconverter.py') { $vam } else { @() }

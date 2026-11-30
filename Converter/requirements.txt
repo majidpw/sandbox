@@ -3,3 +3,4 @@ numpy>=2.1
 pillow>=11.0
 tkinterdnd2>=0.4.2
 anthropic>=2.14
+mediapipe>=1.2

@@ -730,13 +730,29 @@ def auto_convert(var_path, output_glb, opts, hub_consent=False, download_depende
     return report
 
 
-def ai_create(description, output_glb, opts, backend='claude', api_key=None, model=None, local_url=None, planner=None, launcher=None, image=None):
-    """Describe a character -> AI picks parts installed in the user's VaM -> VaM appearance preset
-    (Custom/Atom/Person/Appearance/QuestSandboxAI/) -> background VaM export -> Quest GLB.
-    planner: override for tests (callable(description, catalog) -> raw plan dict)."""
+def _slot(slot, backend=None, model=None, local_url=None, kind='text'):
+    """Legacy single-backend arguments -> slot dict; defaults from ai_creator.DEFAULT_SLOTS."""
+    from . import ai_creator as ai
+    if slot:
+        return dict(slot)
+    if backend:
+        return {'type': 'claude' if backend == 'claude' else 'local', 'url': local_url or ai.DEFAULT_LOCAL_URL,
+                'model': model or (ai.DEFAULT_CLAUDE_MODEL if backend == 'claude' else ai.DEFAULT_SLOTS[kind]['model'])}
+    return dict(ai.DEFAULT_SLOTS[kind])
+
+
+def ai_create(description, output_glb, opts, backend=None, api_key=None, model=None, local_url=None, planner=None, launcher=None,
+              image=None, text_ai=None, vision_ai=None, fictional=False, fit_face=True, fit_body=True, effort='normal', judge=None):
+    """Describe a character (and/or attach a picture) -> AI picks parts installed in the user's VaM -> VaM appearance
+    preset (Custom/Atom/Person/Appearance/QuestSandboxAI/) -> background VaM export -> optional face/body fitting to
+    the picture (fictional characters only, confirmed by the user AND classified by the AI) -> Quest GLB.
+    text_ai / vision_ai: AI slots {type: local|claude, url, model}; the vision slot is used when a picture is attached.
+    planner / judge: test overrides."""
     from . import ai_creator as ai, auto
     log = Log(opts.progress)
-    details = {'description': description, 'backend': backend}
+    text_slot = _slot(text_ai, backend, model, local_url, 'text'); vision_slot = _slot(vision_ai, backend, model, local_url, 'vision')
+    slot = vision_slot if image else text_slot
+    details = {'description': description, 'backend': slot.get('type'), 'ai_slot': {k: slot.get(k) for k in ('type', 'url', 'model')}}
     try:
         if not opts.vam_root:
             raise ConversionError('Select your VaM folder (the one with VaM.exe and AddonPackages).')
@@ -750,13 +766,11 @@ def ai_create(description, output_glb, opts, backend='claude', api_key=None, mod
         details['catalog'] = cat.summary()
         if not (cat.looks or cat.morphs or cat.clothing or cat.hair):
             raise ConversionError('No looks, clothing, hair or morphs found in the VaM folder (AddonPackages or Custom).')
-        log(0.08, 'Asking the AI to design the character (Claude)' if backend == 'claude' else f'Asking the local AI ({model or "llama3.1"})')
+        log(0.08, f"Asking the {'vision' if image else 'text'} AI ({slot.get('model')}) to design the character")
         if planner:
             raw = planner(description, cat) if not pic else planner(description, cat, pic)
-        elif backend == 'claude':
-            raw = ai.plan_with_claude(description, cat, api_key=api_key, model=model or ai.DEFAULT_CLAUDE_MODEL, image=pic)
         else:
-            raw = ai.plan_with_local(description, cat, url=local_url or ai.DEFAULT_LOCAL_URL, model=model or 'llama3.1', image=pic)
+            raw = ai.plan_with_slot(slot, description, cat, api_key=api_key, image=pic)
         plan = ai.clean_plan(raw, cat)
         details['plan'] = plan
         log(0.15, f"AI plan: {plan['name']} - {len(plan['clothing'])} clothing, {len(plan['hair'])} hair, {len(plan['morphs'])} morphs. {plan['notes']}")
@@ -764,10 +778,25 @@ def ai_create(description, output_glb, opts, backend='claude', api_key=None, mod
         details['preset'] = rel
         log(0.2, f'Wrote VaM preset {rel} (you can open and adjust it in VaM)')
         cap = 4096 if opts.mode == 'high' else 2048
-        qsx_path, info = auto.export_preset_file(rel, opts.vam_root, max_texture=cap, progress=lambda f, m: log(f, m), launcher=launcher)
+        qsx_path, info = auto.export_preset_file(rel, opts.vam_root, max_texture=cap, progress=lambda f, m: log(0.2 + f * .4, m), launcher=launcher)
         details['vam_export'] = info
+        if image and (fit_face or fit_body):
+            if not fictional:
+                details['fitting'] = 'skipped: tick "This is a fictional character" to fit the face and body to the picture'
+            elif plan['picture_kind'] != 'fictional':
+                details['fitting'] = f"skipped: the AI judged the picture to be a {plan['picture_kind']} (real-person photos are style-only)"
+            else:
+                ask = judge or (lambda system, text, images, schema: ai.chat_json(vision_slot, system, text, images, schema, api_key=api_key))
+                fitted = _fit_to_picture(qsx_path, rel, plan, cat, image, opts, fit_face, fit_body, effort, ask, output_glb, log)
+                details['fitting'] = fitted['report']
+                if fitted.get('reexport'):
+                    log(0.62, 'Body changed: exporting the fitted character with VaM again (clothing follows the new shape)')
+                    qsx_path, info2 = auto.export_preset_file(rel, opts.vam_root, max_texture=cap, progress=lambda f, m: log(0.62 + f * .1, m), launcher=launcher)
+                    details['vam_export_fitted'] = info2
+                elif fitted.get('qsx'):
+                    qsx_path = fitted['qsx']
         fwd = opts.progress
-        opts.progress = (lambda f, m: fwd(0.55 + f * 0.45, m)) if fwd else None
+        opts.progress = (lambda f, m: fwd(0.75 + f * 0.25, m)) if fwd else None
         report = convert(qsx_path, output_glb, opts)
         opts.progress = fwd
     except (ConversionError, ai.CreatorError, auto.AutoExportError, OSError) as e:
@@ -779,3 +808,97 @@ def ai_create(description, output_glb, opts, backend='claude', api_key=None, mod
         report.setdefault('warnings', []).append(f'{len(dropped)} item(s) suggested by the AI are not installed and were skipped.')
     _write_report(output_glb, report)
     return report
+
+
+def _fit_to_picture(qsx_path, preset_rel, plan, cat, image, opts, fit_face, fit_body, effort, ask, output_glb, log):
+    """Face/body fitting on the exported character. Face-only changes are applied to the export directly
+    (no second VaM run); body changes are written to the preset and re-exported so clothing follows."""
+    from . import fitting, qsx as qsxmod
+    from .vamfs import VaMFileSystem
+    from PIL import Image
+    say = lambda m: log(0.6, m)
+    rep = {}
+    ch = qsxmod.load(qsx_path); body = ch.body
+    R, q, t, _ = facing_transform(ch.bones, body.vertices)
+    V0 = body.vertices @ R.T + t
+    pos = lambda aliases: (lambda i: None if i is None else np.asarray(ch.bones[i].position) @ R.T + t)(find_bone(ch.bones, aliases))
+    head = pos(CORE_ALIASES['Head'])
+    preset_file = pathlib.Path(opts.vam_root) / preset_rel
+    preset = json.loads(preset_file.read_text())
+    geo = next(x for x in preset['storables'] if x.get('id') == 'geometry')
+    current = {str(m.get('uid') or m.get('name')).lower(): _num_value(m.get('value')) for m in geo.get('morphs', [])}
+    fs = VaMFileSystem(opts.vam_root)
+    ref = Image.open(image); ref.load(); ref = ref.convert('RGB')
+    with_values = lambda kind: [dict(e, value=current.get(e['id'].lower(), 0.0)) for e in fitting.candidate_morphs(cat.morphs, kind)]
+    changed = {}; names = {}; V_face = None; face_view = None; reexport = False
+    if fit_face and head is not None:
+        try:
+            basis = fitting.morph_basis(body, with_values('face'), fs, R)
+            say(f'Face fitting with {len(basis)} installed face morphs')
+            res = fitting.fit_face_landmarks(body, V0, basis, ch.materials, head, ref, effort=effort, progress=say)
+            if res is None:
+                say('No realistic face found in the picture: asking the vision AI to compare (stylised / anime face)')
+                res = fitting.fit_face_judge(body, V0, basis, ch.materials, head, ref, ask, effort=effort, progress=say)
+            changed.update(res['values']); names.update(res['names'])
+            V_face = res['V']; face_view = (res['bounds'], res['keep'])
+            rep['face'] = {k: v for k, v in res.items() if k not in ('V', 'bounds', 'keep', 'names', 'values')}
+            rep['face']['morphs_changed'] = len(res['values'])
+            if res.get('turned_face'):
+                rep['face']['note'] = 'The face in the picture is turned; a straight-on picture fits better.'
+        except fitting.FitError as e:
+            rep['face'] = f'not fitted: {e}'
+    if fit_body:
+        try:
+            joints = _body_joints(ch, R, t, pos)
+            basis = fitting.morph_basis(body, with_values('body'), fs, R)
+            res = fitting.fit_body(V_face if V_face is not None else V0, basis, joints, ref, effort=effort, progress=say)
+            if res is None:
+                rep['body'] = 'not fitted: the picture does not show the full body (head to feet)'
+            else:
+                changed.update(res['values']); names.update(res['names'])
+                rep['body'] = {k: v for k, v in res.items() if k not in ('V', 'names', 'values')}
+                rep['body']['morphs_changed'] = len(res['values'])
+                reexport = bool(res['values'])
+        except fitting.FitError as e:
+            rep['body'] = f'not fitted: {e}'
+    if not changed:
+        return {'report': rep}
+    # Write fitted values into the preset (it stays the master copy, editable in VaM).
+    by_uid = {str(m.get('uid') or m.get('name')).lower(): m for m in geo.get('morphs', [])}
+    for mid, v in changed.items():
+        m = by_uid.get(mid.lower())
+        if m is None:
+            m = {'uid': mid, 'name': names.get(mid, mid)}; geo.setdefault('morphs', []).append(m)
+        m['value'] = f'{v:g}'
+    preset_file.write_text(json.dumps(preset, indent=1))
+    rep['morphs'] = {names.get(k, k): round(v, 3) for k, v in changed.items()}
+    if V_face is not None and face_view:
+        fitting.comparison(ref, body, ch.materials, V0, V_face, *face_view).save(pathlib.Path(output_glb).with_suffix('.fit.png'))
+        rep['comparison'] = str(pathlib.Path(output_glb).with_suffix('.fit.png'))
+    if reexport:
+        return {'report': rep, 'reexport': True}
+    body.vertices = ((V_face - t) @ R).astype(np.float32)         # back to the export's world space
+    out = pathlib.Path(qsx_path).with_name(pathlib.Path(qsx_path).name.replace('.qsx.json', '.fitted.qsx.json'))
+    out.write_bytes(qsxmod.dump(ch))
+    return {'report': rep, 'qsx': out}
+
+
+def _num_value(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _body_joints(ch, R, t, pos):
+    sh = [pos(CORE_ALIASES[k]) for k in ('LeftUpperArm', 'RightUpperArm')]
+    hp = [pos(CORE_ALIASES[k]) for k in ('LeftThigh', 'RightThigh')]
+    kn = [pos(CORE_ALIASES[k]) for k in ('LeftShin', 'RightShin')]
+    if any(p is None for p in sh + hp + kn):
+        from .fitting import FitError
+        raise FitError('Skeleton joints for shoulders, hips and knees not found.')
+    shin = find_bone(ch.bones, CORE_ALIASES['LeftShin'])
+    kids = [np.asarray(b.position) @ R.T + t for b in ch.bones if b.parent == shin]
+    ankle = min((k[1] for k in kids), default=0.08)
+    return {'shoulder': float(np.mean([p[1] for p in sh])), 'hip': float(np.mean([p[1] for p in hp])),
+            'knee': float(np.mean([p[1] for p in kn])), 'ankle': float(ankle), 'cx': float(np.mean([p[0] for p in hp]))}

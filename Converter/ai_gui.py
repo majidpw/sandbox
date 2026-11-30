@@ -16,11 +16,16 @@ class AITab(ttk.Frame):
         s = load_settings()
         self.vam = tk.StringVar(value=s.get('vam_root', ''))
         self.dst = tk.StringVar(value=s.get('ai_output_dir', str(pathlib.Path.home() / 'Downloads')))
-        self.backend = tk.StringVar(value=s.get('ai_backend', 'claude'))
+        from vam.ai_creator import DEFAULT_SLOTS
+        self.slots = {}
+        for kind in ('text', 'vision'):   # two AI slots: no picture -> text AI, picture -> vision AI
+            d = {**DEFAULT_SLOTS[kind], **(s.get(f'ai_{kind}') or {})}
+            self.slots[kind] = {k: tk.StringVar(value=d.get(k, '')) for k in ('type', 'url', 'model')}
         self.key = tk.StringVar(value=s.get('ai_key', ''))
         self.remember_key = tk.BooleanVar(value=bool(s.get('ai_key')))
-        self.model = tk.StringVar(value=s.get('ai_model', ''))
-        self.local_url = tk.StringVar(value=s.get('ai_local_url', 'http://127.0.0.1:11434'))
+        self.fictional = tk.BooleanVar(value=False)
+        self.fit_face = tk.BooleanVar(value=s.get('ai_fit_face', True)); self.fit_body = tk.BooleanVar(value=s.get('ai_fit_body', True))
+        self.effort = tk.StringVar(value=s.get('ai_effort', 'normal'))
         self.mode = tk.StringVar(value=s.get('mode', 'quest'))
         self.image = tk.StringVar(); self.photo = None
         self.q = queue.Queue(); self.busy = False; self.last = None
@@ -43,27 +48,35 @@ class AITab(ttk.Frame):
             ttk.Label(self, text=label).grid(row=row, column=0, sticky='w', pady=3)
             ttk.Entry(self, textvariable=var).grid(row=row, column=1, sticky='ew', padx=6)
             ttk.Button(self, text='Browse…', command=cmd).grid(row=row, column=2)
-        ai = ttk.LabelFrame(self, text='AI', padding=8); ai.grid(row=6, columnspan=3, sticky='ew', pady=8); ai.columnconfigure(2, weight=1)
-        ttk.Radiobutton(ai, text='Claude (internet, your API key)', variable=self.backend, value='claude').grid(row=0, column=0, sticky='w')
-        ttk.Label(ai, text='API key').grid(row=0, column=1, sticky='e', padx=(16, 4))
-        ttk.Entry(ai, textvariable=self.key, show='•').grid(row=0, column=2, sticky='ew')
-        ttk.Checkbutton(ai, text='Remember on this PC', variable=self.remember_key).grid(row=0, column=3, padx=6)
-        ttk.Radiobutton(ai, text='Local AI on this PC (Ollama / LM Studio)', variable=self.backend, value='local').grid(row=1, column=0, sticky='w')
-        ttk.Label(ai, text='Server').grid(row=1, column=1, sticky='e', padx=(16, 4))
-        ttk.Entry(ai, textvariable=self.local_url).grid(row=1, column=2, sticky='ew')
-        ttk.Label(ai, text='Model (optional)').grid(row=2, column=1, sticky='e', padx=(16, 4), pady=(4, 0))
-        ttk.Entry(ai, textvariable=self.model).grid(row=2, column=2, sticky='ew', pady=(4, 0))
-        ttk.Label(ai, text='Claude default: claude-opus-5-5 · Local default: llama3.1 · LM Studio: use http://127.0.0.1:1234/v1').grid(row=3, column=0, columnspan=4, sticky='w', pady=(4, 0))
-        opts = ttk.Frame(self); opts.grid(row=7, columnspan=3, sticky='w')
+        ai = ttk.LabelFrame(self, text='AI models', padding=8); ai.grid(row=6, columnspan=3, sticky='ew', pady=8); ai.columnconfigure(3, weight=1)
+        ttk.Label(ai, text='Slot').grid(row=0, column=0, sticky='w'); ttk.Label(ai, text='Type').grid(row=0, column=1, sticky='w')
+        ttk.Label(ai, text='Server').grid(row=0, column=2, sticky='w'); ttk.Label(ai, text='Model').grid(row=0, column=3, sticky='w')
+        for r, (kind, label) in enumerate((('text', 'Text AI (no picture)'), ('vision', 'Vision AI (picture)')), start=1):
+            v = self.slots[kind]
+            ttk.Label(ai, text=label).grid(row=r, column=0, sticky='w', padx=(0, 8))
+            ttk.Combobox(ai, textvariable=v['type'], values=['local', 'claude'], width=7, state='readonly').grid(row=r, column=1, sticky='w')
+            ttk.Entry(ai, textvariable=v['url'], width=28).grid(row=r, column=2, sticky='w', padx=6)
+            ttk.Entry(ai, textvariable=v['model']).grid(row=r, column=3, sticky='ew')
+        ttk.Label(ai, text='Claude API key').grid(row=3, column=0, sticky='w', pady=(6, 0))
+        ttk.Entry(ai, textvariable=self.key, show='•').grid(row=3, column=1, columnspan=2, sticky='ew', pady=(6, 0), padx=(0, 6))
+        ttk.Checkbutton(ai, text='Remember on this PC', variable=self.remember_key).grid(row=3, column=3, sticky='w', pady=(6, 0))
+        ttk.Label(ai, text='local = Ollama (http://127.0.0.1:11434) or LM Studio (http://127.0.0.1:1234/v1) · claude = model id, e.g. claude-opus-5-5 (needs the key)').grid(row=4, column=0, columnspan=4, sticky='w', pady=(4, 0))
+        fit = ttk.LabelFrame(self, text='Fit to picture (fictional characters only)', padding=8); fit.grid(row=7, columnspan=3, sticky='ew')
+        ttk.Checkbutton(fit, text='This is a fictional character (not a photo of a real person)', variable=self.fictional).pack(side='left')
+        ttk.Checkbutton(fit, text='Fit face', variable=self.fit_face).pack(side='left', padx=(16, 0))
+        ttk.Checkbutton(fit, text='Fit body', variable=self.fit_body).pack(side='left', padx=8)
+        ttk.Label(fit, text='Effort').pack(side='left', padx=(8, 2))
+        ttk.Combobox(fit, textvariable=self.effort, values=['quick', 'normal', 'best'], width=7, state='readonly').pack(side='left')
+        opts = ttk.Frame(self); opts.grid(row=8, columnspan=3, sticky='w', pady=(6, 0))
         ttk.Radiobutton(opts, text='Quest-optimized', variable=self.mode, value='quest').pack(side='left')
         ttk.Radiobutton(opts, text='High fidelity', variable=self.mode, value='high').pack(side='left', padx=8)
-        bar = ttk.Frame(self); bar.grid(row=8, columnspan=3, sticky='w', pady=6)
+        bar = ttk.Frame(self); bar.grid(row=9, columnspan=3, sticky='w', pady=6)
         self.b_scan = ttk.Button(bar, text='Scan my VaM', command=self.scan); self.b_scan.pack(side='left', padx=(0, 8))
         self.b_create = ttk.Button(bar, text='Create character', command=self.create); self.b_create.pack(side='left', padx=(0, 8))
         self.b_send = ttk.Button(bar, text='Send to Quest (USB)', command=self.send, state='disabled'); self.b_send.pack(side='left')
-        self.progress = ttk.Progressbar(self, maximum=1.0); self.progress.grid(row=9, columnspan=3, sticky='ew', pady=4)
-        self.step = ttk.Label(self, text='Idle'); self.step.grid(row=10, columnspan=3, sticky='w')
-        self.log = tk.Text(self, wrap='word', height=12); self.log.grid(row=11, columnspan=3, sticky='nsew'); self.rowconfigure(11, weight=1)
+        self.progress = ttk.Progressbar(self, maximum=1.0); self.progress.grid(row=10, columnspan=3, sticky='ew', pady=4)
+        self.step = ttk.Label(self, text='Idle'); self.step.grid(row=11, columnspan=3, sticky='w')
+        self.log = tk.Text(self, wrap='word', height=10); self.log.grid(row=12, columnspan=3, sticky='nsew'); self.rowconfigure(12, weight=1)
         self.write('Uses only parts installed in your VaM. Adults only; no likenesses of real people. '
                    'With Claude, your description and the list of your installed part names are sent to the Claude API.')
         self.after(100, self.poll)
@@ -102,9 +115,13 @@ class AITab(ttk.Frame):
 
     def remember(self, description):
         s = load_settings()
-        s.update({'vam_root': self.vam.get(), 'ai_output_dir': self.dst.get(), 'ai_backend': self.backend.get(), 'ai_model': self.model.get(),
-                  'ai_local_url': self.local_url.get(), 'ai_last_description': description,
+        s.update({'vam_root': self.vam.get(), 'ai_output_dir': self.dst.get(), 'ai_last_description': description,
+                  'ai_text': self.slot('text'), 'ai_vision': self.slot('vision'), 'ai_fit_face': self.fit_face.get(),
+                  'ai_fit_body': self.fit_body.get(), 'ai_effort': self.effort.get(),
                   'ai_key': self.key.get().strip() if self.remember_key.get() else ''})
+
+    def slot(self, kind):
+        return {k: v.get().strip() for k, v in self.slots[kind].items()}
         save_settings(s)
 
     def background(self, fn):
@@ -140,8 +157,9 @@ class AITab(ttk.Frame):
         image = self.image.get().strip() or None
         if (not desc and not image) or not root:
             messagebox.showinfo('AI creator', 'Enter a description or choose a reference picture, and choose your VaM folder.'); return
-        backend = self.backend.get(); key = self.key.get().strip() or None
-        if backend == 'claude' and not key and not os.environ.get('ANTHROPIC_API_KEY'):
+        key = self.key.get().strip() or None
+        used = self.slot('vision' if image else 'text')
+        if used['type'] == 'claude' and not key and not os.environ.get('ANTHROPIC_API_KEY'):
             messagebox.showinfo('Claude API key', 'Paste your Anthropic API key (console.anthropic.com > API keys), or choose Local AI.'); return
         self.remember(desc)
         from vam import pipeline
@@ -149,8 +167,9 @@ class AITab(ttk.Frame):
         opts = pipeline.Options(mode=self.mode.get(), vam_root=root, progress=self.progress_cb)
 
         def job():
-            r = pipeline.ai_create(desc, out, opts, backend=backend, api_key=key, model=self.model.get().strip() or None,
-                                   local_url=self.local_url.get().strip() or None, image=image)
+            r = pipeline.ai_create(desc, out, opts, api_key=key, image=image, text_ai=self.slot('text'), vision_ai=self.slot('vision'),
+                                   fictional=self.fictional.get(), fit_face=self.fit_face.get(), fit_body=self.fit_body.get(),
+                                   effort=self.effort.get())
             name = ((r.get('ai') or {}).get('plan') or {}).get('name')
             if r.get('status') == 'ok' and name:   # name the files after the character
                 final = out.with_name(name.replace(' ', '_') + '.quest.glb')
@@ -158,7 +177,7 @@ class AITab(ttk.Frame):
                     src = pathlib.Path(str(out) + suffix)
                     if src.exists():
                         src.replace(pathlib.Path(str(final) + suffix))
-                for suffix in ('.thumb.png', '.preview.png'):
+                for suffix in ('.thumb.png', '.preview.png', '.fit.png'):
                     src = out.with_suffix(suffix)
                     if src.exists():
                         src.replace(final.with_suffix(suffix))
@@ -193,6 +212,8 @@ class AITab(ttk.Frame):
                     ai = r.get('ai') or {}; plan = ai.get('plan') or {}
                     if plan:
                         self.write(f"AI chose: {plan.get('name')} - {plan.get('notes', '')}")
+                    if ai.get('fitting'):
+                        self.write(f"Fitting: {ai['fitting'] if isinstance(ai['fitting'], str) else ', '.join(f'{k}: {v}' for k, v in ai['fitting'].items() if k in ('face', 'body'))}")
                     if r.get('status') == 'ok':
                         self.last = r['output']; self.b_send['state'] = 'normal'
                         self.write(f"Done: {r['output']}  (report: {r['output']}.report.md)")

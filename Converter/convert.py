@@ -216,9 +216,13 @@ def build_parser():
     w.add_argument('input', type=P); w.add_argument('--vam-root')
     c = s.add_parser('ai-create', help='Describe a character in words -> AI builds it from your VaM parts -> Quest GLB')
     c.add_argument('description'); c.add_argument('output', type=P); c.add_argument('--vam-root', required=True)
-    c.add_argument('--backend', choices=['claude', 'local'], default='claude')
-    c.add_argument('--model', help='Claude model id (default claude-opus-5-5) or local model name (default llama3.1)')
+    c.add_argument('--backend', choices=['claude', 'local'], default='local', help='type of both AI slots (default local)')
+    c.add_argument('--model', help='text AI model (default qwen36:latest; Claude: claude-opus-5-5)')
+    c.add_argument('--vision-model', help='vision AI model for --image (default huihui_ai/qwen3-vl-abliterated:30b)')
     c.add_argument('--local-url', help='Local AI server: Ollama http://127.0.0.1:11434 or an OpenAI-style .../v1 URL')
+    c.add_argument('--fictional', action='store_true', help='confirm the picture shows a fictional character (enables face/body fitting)')
+    c.add_argument('--no-fit-face', action='store_true'); c.add_argument('--no-fit-body', action='store_true')
+    c.add_argument('--effort', choices=['quick', 'normal', 'best'], default='normal')
     c.add_argument('--mode', choices=['quest', 'high'], default='quest')
     c.add_argument('--image', type=P, help='Reference picture (style reference: clothing, hair, body type, colours)')
     return p
@@ -251,7 +255,19 @@ def run(argv):
             opts = pipeline.Options(mode=args.mode, vam_root=args.vam_root,
                                     progress=lambda f, m: sys.__stderr__.write(f'[{f:4.0%}] {m}\n') if sys.__stderr__ else None)
             # Claude key: ANTHROPIC_API_KEY environment variable (never a command-line argument).
-            r = pipeline.ai_create(args.description, args.output, opts, backend=args.backend, model=args.model, local_url=args.local_url, image=args.image)
+            from vam import ai_creator
+            def slot(kind, model):
+                d = dict(ai_creator.DEFAULT_SLOTS[kind]); d['type'] = args.backend
+                if args.local_url:
+                    d['url'] = args.local_url
+                if model:
+                    d['model'] = model
+                elif args.backend == 'claude':
+                    d['model'] = ai_creator.DEFAULT_CLAUDE_MODEL
+                return d
+            r = pipeline.ai_create(args.description, args.output, opts, image=args.image, text_ai=slot('text', args.model),
+                                   vision_ai=slot('vision', args.vision_model), fictional=args.fictional,
+                                   fit_face=not args.no_fit_face, fit_body=not args.no_fit_body, effort=args.effort)
             brief = {k: r.get(k) for k in ('status', 'error', 'output', 'warnings')}; brief['ai'] = r.get('ai'); brief['report'] = str(args.output) + '.report.md'
             return (0 if r.get('status') == 'ok' else 1), json.dumps(brief, indent=2, default=str)
         elif args.cmd == 'vam-deps':

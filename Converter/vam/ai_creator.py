@@ -17,6 +17,10 @@ APPEARANCE_DIR = pathlib.PurePosixPath('Custom/Atom/Person/Appearance/QuestSandb
 DEFAULT_CLAUDE_MODEL = 'claude-opus-5-5'
 DEFAULT_LOCAL_URL = 'http://127.0.0.1:11434'   # Ollama
 MAX_MORPHS_IN_PROMPT = {'claude': 2500, 'local': 400}
+# Two AI slots: 'text' (no picture) and 'vision' (picture attached). type: 'local' (Ollama, or an
+# OpenAI-style server when the URL ends in /v1) or 'claude'. Both editable in the GUI / CLI.
+DEFAULT_SLOTS = {'text': {'type': 'local', 'url': DEFAULT_LOCAL_URL, 'model': 'qwen36:latest'},
+                 'vision': {'type': 'local', 'url': DEFAULT_LOCAL_URL, 'model': 'huihui_ai/qwen3-vl-abliterated:30b'}}
 
 
 class CreatorError(Exception):
@@ -118,6 +122,8 @@ PLAN_SCHEMA = {
     'properties': {
         'name': {'type': 'string', 'description': 'Short file-friendly name for the character'},
         'refusal': {'type': 'string', 'description': 'Empty, or why the request cannot be made'},
+        'picture_kind': {'type': 'string', 'enum': ['none', 'fictional', 'photo'],
+                         'description': 'none (no picture), fictional (art/anime/game/CGI/AI character) or photo (real person)'},
         'base_look': {'type': 'string', 'description': 'Id of the appearance preset to start from, or empty'},
         'skin': {'type': 'string', 'description': 'Id of a skin preset, or empty to keep the base skin'},
         'hair': {'type': 'array', 'items': {'type': 'string'}},
@@ -126,7 +132,7 @@ PLAN_SCHEMA = {
                                               'required': ['id', 'value'], 'additionalProperties': False}},
         'notes': {'type': 'string', 'description': 'One or two sentences on the choices'},
     },
-    'required': ['name', 'refusal', 'base_look', 'skin', 'hair', 'clothing', 'morphs', 'notes'],
+    'required': ['name', 'refusal', 'picture_kind', 'base_look', 'skin', 'hair', 'clothing', 'morphs', 'notes'],
     'additionalProperties': False,
 }
 
@@ -250,7 +256,8 @@ def clean_plan(plan, cat):
         raise CreatorError('The AI declined: ' + plan['refusal'])
     dropped = []
     out = {'name': re.sub(r'[^A-Za-z0-9 _-]', '', plan.get('name') or 'AI character').strip()[:60] or 'AI character',
-           'notes': plan.get('notes', '')}
+           'notes': plan.get('notes', ''),
+           'picture_kind': plan.get('picture_kind') if plan.get('picture_kind') in ('none', 'fictional', 'photo') else 'none'}
     for key, kind in (('base_look', 'looks'), ('skin', 'skins')):
         v = plan.get(key) or ''
         if v and v not in cat.ids(kind):
@@ -275,6 +282,52 @@ def clean_plan(plan, cat):
     out['morphs'] = morphs
     out['dropped'] = dropped
     return out
+
+
+def plan_with_slot(slot, description, cat, api_key=None, image=None):
+    slot = slot or {}
+    if slot.get('type') == 'claude':
+        return plan_with_claude(description, cat, api_key=api_key, model=slot.get('model') or DEFAULT_CLAUDE_MODEL, image=image)
+    return plan_with_local(description, cat, url=slot.get('url') or DEFAULT_LOCAL_URL, model=slot.get('model') or 'qwen36:latest', image=image)
+
+
+def chat_json(slot, system, text, images, schema, api_key=None, timeout=600):
+    """One request to an AI slot with several images; returns the parsed JSON object (vision-AI judge)."""
+    slot = slot or {}
+    if slot.get('type') == 'claude':
+        import anthropic
+        client = anthropic.Anthropic(api_key=api_key) if api_key else anthropic.Anthropic()
+        content = [{'type': 'image', 'source': {'type': 'base64', 'media_type': m, 'data': b}} for b, m in images] + [{'type': 'text', 'text': text}]
+        try:
+            resp = client.beta.messages.create(
+                model=slot.get('model') or DEFAULT_CLAUDE_MODEL, max_tokens=4000,
+                betas=['server-side-fallback-2026-07-01'], fallbacks='default', system=system,
+                messages=[{'role': 'user', 'content': content}],
+                output_config={'effort': 'low', 'format': {'type': 'json_schema', 'schema': schema}})
+        except anthropic.APIError as e:
+            raise CreatorError(f'Claude API error: {e}')
+        if resp.stop_reason in ('refusal', 'max_tokens'):
+            raise CreatorError(f'Claude stopped: {resp.stop_reason}')
+        return _json(next((b.text for b in resp.content if b.type == 'text'), ''))
+    url = (slot.get('url') or DEFAULT_LOCAL_URL).rstrip('/'); model = slot.get('model') or 'qwen36:latest'
+    msgs = [{'role': 'system', 'content': system}, {'role': 'user', 'content': text}]
+    if url.endswith('/v1'):
+        msgs[1]['content'] = [{'type': 'image_url', 'image_url': {'url': f'data:{m};base64,{b}'}} for b, m in images] + [{'type': 'text', 'text': text}]
+        body = {'model': model, 'messages': msgs, 'temperature': .3,
+                'response_format': {'type': 'json_schema', 'json_schema': {'name': 'answer', 'schema': schema}}}
+        endpoint = url + '/chat/completions'
+    else:
+        msgs[1]['images'] = [b for b, _ in images]
+        body = {'model': model, 'messages': msgs, 'format': schema, 'stream': False, 'think': False, 'options': {'temperature': .3, 'num_ctx': 16384}}
+        endpoint = url + '/api/chat'
+    req = urllib.request.Request(endpoint, data=json.dumps(body).encode(), headers={'Content-Type': 'application/json'})
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=timeout) as r:
+            data = json.loads(r.read().decode('utf-8'))
+    except Exception as e:
+        raise CreatorError(f'AI server at {url} did not answer ({e}).')
+    out = data['choices'][0]['message']['content'] if 'choices' in data else (data.get('message') or {}).get('content', '')
+    return _json(re.sub(r'(?s)<think>.*?</think>', '', out or '').strip())
 
 
 # ------------------------------------------------------------------ preset

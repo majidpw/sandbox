@@ -115,6 +115,27 @@ class AICreatorTest(unittest.TestCase):
         self.assertEqual(r['status'], 'ok', r.get('error')); self.assertEqual(got['pic'][1], 'image/jpeg')
         self.assertIn('Reference picture', pathlib.Path(r['output'] + '.report.md').read_text())
 
+    def run_pic(self, kind, fictional):
+        launcher = lambda cmd, cwd: subprocess.Popen([sys.executable, str(ROOT / 'Tests' / 'fake_vam.py'), str(self.root), str(self.sample / 'SampleCharacter.qsx.json'), 'ok'])
+        opts = pipeline.Options(vam_root=str(self.root), weights='envelope', previews=False)
+        plan = {**self.raw_plan(), 'picture_kind': kind}
+        return pipeline.ai_create('', self.root / 'out' / f'Fit_{kind}_{fictional}.glb', opts, planner=lambda d, c, pic=None: plan,
+                                  launcher=launcher, image=self.picture(), fictional=fictional, judge=lambda *a: {'score': 5, 'changes': []})
+
+    def test_fitting_needs_user_confirmation_and_ai_classification(self):
+        r = self.run_pic('fictional', False)
+        self.assertEqual(r['status'], 'ok', r.get('error')); self.assertIn('tick', r['ai']['fitting'])
+        r = self.run_pic('photo', True)
+        self.assertIn('real-person photos are style-only', r['ai']['fitting'])
+        r = self.run_pic('fictional', True)
+        self.assertEqual(r['status'], 'ok', r.get('error'))
+        self.assertIsInstance(r['ai']['fitting'], dict)                # fitting ran (sample has no usable face morphs)
+        self.assertIn('face', r['ai']['fitting'])
+
+    def test_vision_slot_used_for_pictures(self):
+        r = self.run_pic('fictional', False)
+        self.assertEqual(r['ai']['ai_slot']['model'], ai.DEFAULT_SLOTS['vision']['model'])
+
     def test_claude_request_shape(self):
         """The Claude call: structured output schema, fallbacks, catalog in the system prompt (client stubbed)."""
         import anthropic
