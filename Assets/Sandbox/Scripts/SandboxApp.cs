@@ -44,7 +44,7 @@ public sealed class SandboxApp:MonoBehaviour {
         if(!cam)return;
         avgFrame=Mathf.Lerp(avgFrame,Time.unscaledDeltaTime,.05f);
         worstFrame=Mathf.Max(worstFrame,Time.unscaledDeltaTime);if(Time.unscaledTime>worstReset){worstReset=Time.unscaledTime+5;worstFrame=Time.unscaledDeltaTime;}
-        var controller=InputDevices.GetDeviceAtXRNode(XRNode.LeftHand);controller.TryGetFeatureValue(CommonUsages.menuButton,out bool menu);if(menu&&!lastMenu)RecenterPanel();lastMenu=menu;
+        bool menu=XRInput.Menu(true);if(menu&&!lastMenu)RecenterPanel();lastMenu=menu;
         MoveWithSticks();
         if(Time.unscaledTime>originCheck){originCheck=Time.unscaledTime+2;inputs.Clear();SubsystemManager.GetSubsystems(inputs);foreach(var sub in inputs)if(sub.running&&sub.GetTrackingOriginMode()!=TrackingOriginModeFlags.Floor)sub.TrySetTrackingOriginMode(TrackingOriginModeFlags.Floor);}
         if(Time.unscaledTime>nextScan){nextScan=Time.unscaledTime+3;if(!models.Busy)Refresh();}
@@ -60,8 +60,7 @@ public sealed class SandboxApp:MonoBehaviour {
     const float MoveSpeed=.8f, LiftSpeed=.5f, TurnSpeed=70f, Deadzone=.2f;
     void MoveWithSticks(){
         if(!models||!models.Current||models.Busy)return;
-        var l=InputDevices.GetDeviceAtXRNode(XRNode.LeftHand);var r=InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
-        l.TryGetFeatureValue(CommonUsages.primary2DAxis,out Vector2 ls);r.TryGetFeatureValue(CommonUsages.primary2DAxis,out Vector2 rs);
+        Vector2 ls=XRInput.Stick(true),rs=XRInput.Stick(false);
         if(ls.magnitude<Deadzone)ls=Vector2.zero;if(rs.magnitude<Deadzone)rs=Vector2.zero;
         if(ls==Vector2.zero&&rs==Vector2.zero)return;
         var fwd=cam.transform.forward;fwd.y=0;fwd=fwd.sqrMagnitude>1e-4f?fwd.normalized:Vector3.forward;var right=Vector3.Cross(Vector3.up,fwd);
@@ -85,8 +84,7 @@ public sealed class SandboxApp:MonoBehaviour {
         lastError=(text.Length>140?text.Substring(0,140):text)+(first.Length>0?" @ "+(first.Length>90?first.Substring(0,90):first):"");
     }
     static string Diagnostics(){
-        var l=InputDevices.GetDeviceAtXRNode(XRNode.LeftHand);var r=InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
-        string dev=$"devices L:{(l.isValid?l.name:"none")} R:{(r.isValid?r.name:"none")}";
+        string dev=$"devices L:{XRInput.Describe(true)} R:{XRInput.Describe(false)}";
         return errorCount==0?dev:$"{dev}\nERRORS {errorCount}: {lastError}";
     }
     Vector3? LowestHandPoint(){Vector3? best=null;foreach(var h in hands){var p=h?h.LowestPoint():null;if(p.HasValue&&(!best.HasValue||p.Value.y<best.Value.y))best=p;}return best;}

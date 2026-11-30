@@ -25,9 +25,16 @@ namespace Unity.XR.CoreUtils {
 }
 namespace UnityEngine.InputSystem {
  public enum InputActionType { Value, Button, PassThrough }
- public sealed class InputAction { public InputAction(string name = null, InputActionType type = default, string binding = null, string interactions = null, string processors = null, string expectedControlType = null){} }
+ public sealed class InputAction { public InputAction(string name = null, InputActionType type = default, string binding = null, string interactions = null, string processors = null, string expectedControlType = null){}
+  public void Enable(){} public TValue ReadValue<TValue>() where TValue : struct => default; public UnityEngine.InputSystem.Utilities.ReadOnlyArray<InputControl> controls => default; }
+ public class InputControl { public InputDevice device => null; }
+ public class InputDevice : InputControl { public string displayName => null; }
+ public static class InputActionSetupExtensions { public struct BindingSyntax {} public static BindingSyntax AddBinding(this InputAction action, string path, string interactions = null, string processors = null, string groups = null) => default; }
  public struct InputActionProperty { public InputActionProperty(InputAction action){} }
  public static class CommonUsages { }  // exists in Input System; catches ambiguity with UnityEngine.XR.CommonUsages
+}
+namespace UnityEngine.InputSystem.Utilities {
+ public struct ReadOnlyArray<TValue> { public int Count => 0; public TValue this[int i] => default; }
 }
 namespace UnityEngine.InputSystem.XR {
  public class TrackedPoseDriver : MonoBehaviour {

@@ -61,15 +61,13 @@ public sealed class HandContacts : MonoBehaviour {
         rayDot = dot.transform; dot.SetActive(false);
     }
 
-    static readonly InputFeatureUsage<Vector3> PointerPosition = new InputFeatureUsage<Vector3>("PointerPosition");
-    static readonly InputFeatureUsage<Quaternion> PointerRotation = new InputFeatureUsage<Quaternion>("PointerRotation");
 
     // Ray origin/direction for this frame. Controller: the OpenXR aim pose when exposed, else the grip
     // pose. Hand: from the pinch point, along an estimated shoulder->hand line (stable while pinching).
-    bool PointerRay(InputDevice device, out Ray r) {
+    bool PointerRay(out Ray r) {
         r = default;
         if (ControllerActive) {
-            if (device.TryGetFeatureValue(PointerPosition, out var pp) && device.TryGetFeatureValue(PointerRotation, out var pr) && pr != new Quaternion(0, 0, 0, 0)) {
+            if (XRInput.TryAim(left, out var pp, out var pr)) {
                 var w = World(new Pose(pp, pr)); r = new Ray(w.position, w.rotation * Vector3.forward);
             } else r = new Ray(poses[0].position, poses[0].rotation * Vector3.forward);
             return true;
@@ -82,9 +80,9 @@ public sealed class HandContacts : MonoBehaviour {
         r = new Ray(origin, dir.normalized); return true;
     }
 
-    void UpdatePointer(InputDevice device) {
+    void UpdatePointer() {
         WorldButton target = null; bool show = false; Vector3 end = Vector3.zero;
-        if (PointerRay(device, out var r)) {
+        if (PointerRay(out var r)) {
             bool hit = Physics.Raycast(r, out var h, 3f, ~(1 << HandLayer), QueryTriggerInteraction.Collide);
             if (hit) target = h.collider.GetComponentInParent<WorldButton>();
             // Controllers always show the ray; hands only while aiming at a button (no clutter while touching things).
@@ -129,18 +127,17 @@ public sealed class HandContacts : MonoBehaviour {
             if (pinch) { point = (poses[5].position + poses[10].position) * .5f; grab = true; }
             else if (grip) { point = poses[0].position; grab = true; radius = .09f; }
         } else if (!tracked) {
-            var device = InputDevices.GetDeviceAtXRNode(left ? XRNode.LeftHand : XRNode.RightHand);
-            if (device.isValid && device.TryGetFeatureValue(CommonUsages.devicePosition, out Vector3 pos) && device.TryGetFeatureValue(CommonUsages.deviceRotation, out Quaternion rot)) {
+            if (XRInput.TryPose(left, out Vector3 pos, out Quaternion rot)) {
                 ControllerActive = true;
                 poses[0] = World(new Pose(pos, rot)); valid[0] = true; point = poses[0].position; rotation = poses[0].rotation;
-                device.TryGetFeatureValue(CommonUsages.grip, out float gripValue); grab = gripValue > (wasGrabbing ? .4f : .7f);
-                device.TryGetFeatureValue(CommonUsages.triggerButton, out bool trigger);
-                UpdatePointer(device);
+                grab = XRInput.Grip(left) > (wasGrabbing ? .4f : .7f);
+                bool trigger = XRInput.Trigger(left) > (lastTrigger ? .35f : .6f);
+                UpdatePointer();
                 if (trigger && !lastTrigger && hover) hover.Press();
                 lastTrigger = trigger;
             } else lastTrigger = false;
         }
-        if (!ControllerActive) UpdatePointer(default);   // hand ray, or hides the ray when nothing is tracked
+        if (!ControllerActive) UpdatePointer();   // hand ray, or hides the ray when nothing is tracked
         if (grab) { targetPoint = point; targetRotation = rotation; }
         if (grab && !wasGrabbing) TryGrab(point, rotation, radius);
         if (!grab || (grabbed && !held)) Release();
