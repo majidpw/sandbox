@@ -22,6 +22,7 @@ class AITab(ttk.Frame):
         self.model = tk.StringVar(value=s.get('ai_model', ''))
         self.local_url = tk.StringVar(value=s.get('ai_local_url', 'http://127.0.0.1:11434'))
         self.mode = tk.StringVar(value=s.get('mode', 'quest'))
+        self.image = tk.StringVar(); self.photo = None
         self.q = queue.Queue(); self.busy = False; self.last = None
         self.columnconfigure(1, weight=1)
         ttk.Label(self, text='AI character creator', font=('Segoe UI', 17, 'bold')).grid(row=0, columnspan=3, sticky='w')
@@ -33,6 +34,11 @@ class AITab(ttk.Frame):
         ex = ttk.Frame(self); ex.grid(row=3, column=1, sticky='w', padx=6)
         for i, e in enumerate(EXAMPLES):
             ttk.Button(ex, text=f'Example {i + 1}', command=lambda e=e: (self.desc.delete('1.0', 'end'), self.desc.insert('1.0', e))).pack(side='left', padx=(0, 6))
+        pic = ttk.Frame(self); pic.grid(row=3, column=2, rowspan=1, sticky='e')
+        ttk.Button(pic, text='Reference picture…', command=self.pick_image).pack(side='left')
+        ttk.Button(pic, text='Clear', command=lambda: self.set_image('')).pack(side='left', padx=4)
+        self.preview = ttk.Label(self, text='No picture: the description alone is used', anchor='center')
+        self.preview.grid(row=2, column=3, rowspan=3, padx=(8, 0), sticky='n')
         for row, label, var, cmd in [(4, 'VaM folder', self.vam, self.pick_vam), (5, 'Save GLB in', self.dst, self.pick_dst)]:
             ttk.Label(self, text=label).grid(row=row, column=0, sticky='w', pady=3)
             ttk.Entry(self, textvariable=var).grid(row=row, column=1, sticky='ew', padx=6)
@@ -61,6 +67,25 @@ class AITab(ttk.Frame):
         self.write('Uses only parts installed in your VaM. Adults only; no likenesses of real people. '
                    'With Claude, your description and the list of your installed part names are sent to the Claude API.')
         self.after(100, self.poll)
+
+    def pick_image(self):
+        p = filedialog.askopenfilename(filetypes=[('Pictures', '*.png *.jpg *.jpeg *.webp *.bmp'), ('All files', '*')])
+        if p:
+            self.set_image(p)
+
+    def set_image(self, path):
+        self.image.set(path)
+        if not path:
+            self.photo = None; self.preview.configure(image='', text='No picture: the description alone is used'); return
+        try:
+            from PIL import Image, ImageTk
+            img = Image.open(path); img.thumbnail((220, 220)); self.photo = ImageTk.PhotoImage(img)
+            self.preview.configure(image=self.photo, text='')
+            self.write(f'Reference picture: {path}. Fictional characters (art, anime, game, CGI, AI-generated): the face is matched with '
+                       'your face morphs plus hair, outfit and body. Photos of real people: style only (outfit, hair, colours). '
+                       'For local AI choose a vision model such as huihui_ai/qwen3-vl-abliterated:30b.')
+        except Exception as e:
+            self.image.set(''); self.write(f'Cannot open picture: {e}')
 
     def pick_vam(self):
         p = filedialog.askdirectory(title='VaM installation folder (contains AddonPackages and Custom)')
@@ -112,8 +137,9 @@ class AITab(ttk.Frame):
 
     def create(self):
         desc = self.desc.get('1.0', 'end').strip(); root = self.vam.get().strip()
-        if not desc or not root:
-            messagebox.showinfo('AI creator', 'Enter a description and choose your VaM folder.'); return
+        image = self.image.get().strip() or None
+        if (not desc and not image) or not root:
+            messagebox.showinfo('AI creator', 'Enter a description or choose a reference picture, and choose your VaM folder.'); return
         backend = self.backend.get(); key = self.key.get().strip() or None
         if backend == 'claude' and not key and not os.environ.get('ANTHROPIC_API_KEY'):
             messagebox.showinfo('Claude API key', 'Paste your Anthropic API key (console.anthropic.com > API keys), or choose Local AI.'); return
@@ -124,7 +150,7 @@ class AITab(ttk.Frame):
 
         def job():
             r = pipeline.ai_create(desc, out, opts, backend=backend, api_key=key, model=self.model.get().strip() or None,
-                                   local_url=self.local_url.get().strip() or None)
+                                   local_url=self.local_url.get().strip() or None, image=image)
             name = ((r.get('ai') or {}).get('plan') or {}).get('name')
             if r.get('status') == 'ok' and name:   # name the files after the character
                 final = out.with_name(name.replace(' ', '_') + '.quest.glb')

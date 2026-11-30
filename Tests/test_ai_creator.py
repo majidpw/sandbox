@@ -79,6 +79,8 @@ class AICreatorTest(unittest.TestCase):
             self.assertEqual(ai.plan_with_local('runner', self.cat, url=base, model='m')['name'], 'Test Runner!')
             self.assertEqual(seen[-1][0], '/api/chat'); self.assertEqual(seen[-1][1]['format'], ai.PLAN_SCHEMA)
             self.assertGreaterEqual(seen[-1][1]['options']['num_ctx'], 16384); self.assertFalse(seen[-1][1]['think'])
+            ai.plan_with_local('runner', self.cat, url=base, model='m', image=('QUJD', 'image/jpeg'))
+            self.assertEqual(seen[-1][1]['messages'][1]['images'], ['QUJD'])
             ai.plan_with_local('runner', self.cat, url=base + '/v1', model='m')
             self.assertEqual(seen[-1][0], '/v1/chat/completions'); self.assertIn('response_format', seen[-1][1])
         finally:
@@ -93,6 +95,25 @@ class AICreatorTest(unittest.TestCase):
         self.assertEqual(r['status'], 'ok', r.get('error'))
         self.assertEqual(r['ai']['vam_export']['request']['preset'], r['ai']['preset'])
         self.assertIn('## AI creator', pathlib.Path(r['output'] + '.report.md').read_text())
+
+    def picture(self):
+        from PIL import Image
+        f = pathlib.Path(self.tmp.name) / 'ref.png'; Image.new('RGB', (3000, 2000), (200, 80, 60)).save(f)
+        return f
+
+    def test_reference_picture_is_resized_and_sent(self):
+        b64, media = ai.load_reference_image(self.picture())
+        import base64, io
+        from PIL import Image
+        self.assertEqual(media, 'image/jpeg'); self.assertLessEqual(max(Image.open(io.BytesIO(base64.b64decode(b64))).size), 1568)
+        got = {}
+        launcher = lambda cmd, cwd: subprocess.Popen([sys.executable, str(ROOT / 'Tests' / 'fake_vam.py'), str(self.root), str(self.sample / 'SampleCharacter.qsx.json'), 'ok'])
+        def planner(d, c, pic=None):
+            got['pic'] = pic; return self.raw_plan()
+        opts = pipeline.Options(vam_root=str(self.root), weights='envelope', previews=False)
+        r = pipeline.ai_create('', self.root / 'out' / 'Pic.glb', opts, planner=planner, launcher=launcher, image=self.picture())
+        self.assertEqual(r['status'], 'ok', r.get('error')); self.assertEqual(got['pic'][1], 'image/jpeg')
+        self.assertIn('Reference picture', pathlib.Path(r['output'] + '.report.md').read_text())
 
     def test_claude_request_shape(self):
         """The Claude call: structured output schema, fallbacks, catalog in the system prompt (client stubbed)."""
@@ -109,7 +130,7 @@ class AICreatorTest(unittest.TestCase):
         orig = anthropic.Anthropic
         anthropic.Anthropic = lambda **kw: fake
         try:
-            plan = ai.plan_with_claude('runner', self.cat, api_key='test')
+            plan = ai.plan_with_claude('runner', self.cat, api_key='test', image=('QUJD', 'image/jpeg'))
         finally:
             anthropic.Anthropic = orig
         self.assertEqual(plan['name'], 'Test Runner!')
@@ -117,6 +138,9 @@ class AICreatorTest(unittest.TestCase):
         self.assertEqual(captured['output_config']['format']['schema'], ai.PLAN_SCHEMA)
         self.assertEqual(captured['fallbacks'], 'default')
         self.assertIn('QS Broad Shoulders', captured['system'])
+        content = captured['messages'][0]['content']
+        self.assertEqual(content[0]['type'], 'image'); self.assertEqual(content[0]['source']['data'], 'QUJD')
+        self.assertIn('FICTIONAL character', captured['system'])
 
 
 if __name__ == '__main__':

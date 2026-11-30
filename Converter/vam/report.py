@@ -61,7 +61,7 @@ def markdown(r):
     ai = r.get('ai')
     if ai:
         p = ai.get('plan') or {}
-        L += ['## AI creator', '', f"Description: {ai.get('description')}", f"AI: {ai.get('backend')}",
+        L += ['## AI creator', '', f"Description: {ai.get('description')}"] + ([f"Reference picture: `{ai['reference_image']}`"] if ai.get('reference_image') else []) + [f"AI: {ai.get('backend')}",
               f"Catalog scanned: {ai.get('catalog')}"]
         if p:
             L += [f"Character: **{p.get('name')}** - {p.get('notes', '')}", f"Preset written: `{ai.get('preset')}`",

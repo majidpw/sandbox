@@ -135,9 +135,16 @@ Pick ONLY ids that appear in the catalog below; never invent ids. Choose:
 - base_look: the appearance preset closest to the description (or empty for the default character);
 - skin: a skin preset that matches skin tone/complexion if one fits (or empty);
 - hair and clothing items that match the description (an outfit normally needs a top and bottom or a dress, plus shoes if listed);
-- morphs: only those that clearly serve the description, values within each morph's [min,max] (usually 0..1), at most 40.
+- morphs: only those that clearly serve the description, values within each morph's [min,max] (usually 0..1), at most 60.
 Rules: characters are adults; fully clothed unless the user asks only for underwear/swimwear-style items from the catalog;
 never reproduce the likeness of a real, identifiable person. If the request breaks these rules, set refusal and leave the rest empty.
+Reference pictures: first decide whether the picture shows a FICTIONAL character (illustration, anime, game or CGI character,
+AI-generated original person) or a PHOTO of a real person.
+- Fictional character: match it as closely as the catalog allows - face shape, eyes, nose, lips, jaw, cheeks and brows through the
+  face morphs (use as many as help, values judged from the picture), plus hair, colours, outfit, body proportions and skin tone.
+- Photo of a real person (including an actor playing a role): use it only as a style reference (clothing, colours, hairstyle,
+  general body type, skin tone); never try to recreate that person's face or identity.
+If the character is, or appears to be, under 18, set refusal. Say in notes which case you assumed.
 Return JSON matching the schema."""
 
 
@@ -153,7 +160,26 @@ def catalog_text(cat, limit_morphs):
             '\n'.join(f"{m['id']} | {m['name']} | {m['group']} | {m['min']:g}..{m['max']:g}" for m in morphs))
 
 
-def plan_with_claude(description, cat, api_key=None, model=DEFAULT_CLAUDE_MODEL):
+def load_reference_image(path, max_side=1568):
+    """Picture -> (base64 JPEG, media type), resized for vision models. Accepts PNG/JPEG/WebP/BMP."""
+    import base64, io
+    from PIL import Image
+    try:
+        img = Image.open(path); img.load()
+    except Exception as e:
+        raise CreatorError(f'Cannot read the picture: {e}')
+    img = img.convert('RGB'); img.thumbnail((max_side, max_side))
+    buf = io.BytesIO(); img.save(buf, 'JPEG', quality=88)
+    return base64.b64encode(buf.getvalue()).decode('ascii'), 'image/jpeg'
+
+
+def _user_text(description, has_image):
+    if has_image:
+        return ('Reference picture attached. ' + (description or 'Match its look.')).strip()
+    return description
+
+
+def plan_with_claude(description, cat, api_key=None, model=DEFAULT_CLAUDE_MODEL, image=None):
     import anthropic
     client = anthropic.Anthropic(api_key=api_key) if api_key else anthropic.Anthropic()
     try:
@@ -162,7 +188,8 @@ def plan_with_claude(description, cat, api_key=None, model=DEFAULT_CLAUDE_MODEL)
             betas=['server-side-fallback-2026-07-01'], fallbacks='default',
             cache_control={'type': 'ephemeral'},                     # the catalog repeats across runs
             system=SYSTEM + catalog_text(cat, MAX_MORPHS_IN_PROMPT['claude']),
-            messages=[{'role': 'user', 'content': description}],
+            messages=[{'role': 'user', 'content': ([{'type': 'image', 'source': {'type': 'base64', 'media_type': image[1], 'data': image[0]}}] if image else [])
+                       + [{'type': 'text', 'text': _user_text(description, bool(image))}]}],
             output_config={'effort': 'medium', 'format': {'type': 'json_schema', 'schema': PLAN_SCHEMA}},
         )
     except anthropic.AuthenticationError:
@@ -183,21 +210,26 @@ def plan_with_claude(description, cat, api_key=None, model=DEFAULT_CLAUDE_MODEL)
     return _json(text)
 
 
-def plan_with_local(description, cat, url=DEFAULT_LOCAL_URL, model='llama3.1', timeout=600):
+def plan_with_local(description, cat, url=DEFAULT_LOCAL_URL, model='llama3.1', timeout=600, image=None):
     """Ollama (/api/chat) or an OpenAI-style local server (URL ending in /v1)."""
     url = url.rstrip('/')
     system = SYSTEM + catalog_text(cat, MAX_MORPHS_IN_PROMPT['local'])
-    msgs = [{'role': 'system', 'content': system}, {'role': 'user', 'content': description}]
+    msgs = [{'role': 'system', 'content': system}, {'role': 'user', 'content': _user_text(description, bool(image))}]
     if url.endswith('/v1'):
         body = {'model': model, 'messages': msgs, 'temperature': 0.4,
                 'response_format': {'type': 'json_schema', 'json_schema': {'name': 'character_plan', 'schema': PLAN_SCHEMA}}}
         endpoint = url + '/chat/completions'
+        if image:   # OpenAI-style multimodal content
+            msgs[1]['content'] = [{'type': 'image_url', 'image_url': {'url': f'data:{image[1]};base64,{image[0]}'}},
+                                  {'type': 'text', 'text': msgs[1]['content']}]
     else:
         # num_ctx: Ollama's default context (2-4k tokens) silently truncates the parts catalog.
         # think=False: Qwen3 / reasoning models answer directly (faster; no thinking text mixed into the JSON).
         body = {'model': model, 'messages': msgs, 'format': PLAN_SCHEMA, 'stream': False, 'think': False,
                 'options': {'temperature': 0.4, 'num_ctx': 16384}}
         endpoint = url + '/api/chat'
+        if image:   # Ollama vision models (e.g. qwen3-vl, llava) take base64 images on the message
+            msgs[1]['images'] = [image[0]]
     req = urllib.request.Request(endpoint, data=json.dumps(body).encode(), headers={'Content-Type': 'application/json'})
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # local network: never via a proxy
     try:

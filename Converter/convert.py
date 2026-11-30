@@ -220,6 +220,7 @@ def build_parser():
     c.add_argument('--model', help='Claude model id (default claude-opus-5-5) or local model name (default llama3.1)')
     c.add_argument('--local-url', help='Local AI server: Ollama http://127.0.0.1:11434 or an OpenAI-style .../v1 URL')
     c.add_argument('--mode', choices=['quest', 'high'], default='quest')
+    c.add_argument('--image', type=P, help='Reference picture (style reference: clothing, hair, body type, colours)')
     return p
 
 
@@ -250,7 +251,7 @@ def run(argv):
             opts = pipeline.Options(mode=args.mode, vam_root=args.vam_root,
                                     progress=lambda f, m: sys.__stderr__.write(f'[{f:4.0%}] {m}\n') if sys.__stderr__ else None)
             # Claude key: ANTHROPIC_API_KEY environment variable (never a command-line argument).
-            r = pipeline.ai_create(args.description, args.output, opts, backend=args.backend, model=args.model, local_url=args.local_url)
+            r = pipeline.ai_create(args.description, args.output, opts, backend=args.backend, model=args.model, local_url=args.local_url, image=args.image)
             brief = {k: r.get(k) for k in ('status', 'error', 'output', 'warnings')}; brief['ai'] = r.get('ai'); brief['report'] = str(args.output) + '.report.md'
             return (0 if r.get('status') == 'ok' else 1), json.dumps(brief, indent=2, default=str)
         elif args.cmd == 'vam-deps':

@@ -730,7 +730,7 @@ def auto_convert(var_path, output_glb, opts, hub_consent=False, download_depende
     return report
 
 
-def ai_create(description, output_glb, opts, backend='claude', api_key=None, model=None, local_url=None, planner=None, launcher=None):
+def ai_create(description, output_glb, opts, backend='claude', api_key=None, model=None, local_url=None, planner=None, launcher=None, image=None):
     """Describe a character -> AI picks parts installed in the user's VaM -> VaM appearance preset
     (Custom/Atom/Person/Appearance/QuestSandboxAI/) -> background VaM export -> Quest GLB.
     planner: override for tests (callable(description, catalog) -> raw plan dict)."""
@@ -740,8 +740,11 @@ def ai_create(description, output_glb, opts, backend='claude', api_key=None, mod
     try:
         if not opts.vam_root:
             raise ConversionError('Select your VaM folder (the one with VaM.exe and AddonPackages).')
-        if not description.strip():
-            raise ConversionError('Describe the character first.')
+        if not description.strip() and not image:
+            raise ConversionError('Describe the character or choose a reference picture.')
+        pic = ai.load_reference_image(image) if image else None
+        if image:
+            details['reference_image'] = str(image)
         log(0.02, 'Scanning your VaM folder for looks, skins, hair, clothing and morphs')
         cat = ai.scan(opts.vam_root, progress=lambda m: log(0.05, m))
         details['catalog'] = cat.summary()
@@ -749,11 +752,11 @@ def ai_create(description, output_glb, opts, backend='claude', api_key=None, mod
             raise ConversionError('No looks, clothing, hair or morphs found in the VaM folder (AddonPackages or Custom).')
         log(0.08, 'Asking the AI to design the character (Claude)' if backend == 'claude' else f'Asking the local AI ({model or "llama3.1"})')
         if planner:
-            raw = planner(description, cat)
+            raw = planner(description, cat) if not pic else planner(description, cat, pic)
         elif backend == 'claude':
-            raw = ai.plan_with_claude(description, cat, api_key=api_key, model=model or ai.DEFAULT_CLAUDE_MODEL)
+            raw = ai.plan_with_claude(description, cat, api_key=api_key, model=model or ai.DEFAULT_CLAUDE_MODEL, image=pic)
         else:
-            raw = ai.plan_with_local(description, cat, url=local_url or ai.DEFAULT_LOCAL_URL, model=model or 'llama3.1')
+            raw = ai.plan_with_local(description, cat, url=local_url or ai.DEFAULT_LOCAL_URL, model=model or 'llama3.1', image=pic)
         plan = ai.clean_plan(raw, cat)
         details['plan'] = plan
         log(0.15, f"AI plan: {plan['name']} - {len(plan['clothing'])} clothing, {len(plan['hair'])} hair, {len(plan['morphs'])} morphs. {plan['notes']}")

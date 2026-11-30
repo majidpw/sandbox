@@ -122,3 +122,8 @@ AI choices:
 
 Limits: built-in VaM morphs are not listed (only morph files from packages / Custom); hair colour and skin
 tone come from the chosen presets. Characters are adults, and real people's likenesses are refused.
+
+**Reference picture** (AI creator > *Reference picture…*, CLI `--image`): fictional characters (illustration, anime,
+game, CGI, AI-generated) are matched as closely as your installed face morphs allow, plus hair, outfit, colours and
+body. Photos of real people are used as a style reference only. Characters must be adults. Needs a vision-capable
+model: Claude, or a local vision model such as qwen3-vl (text-only local models ignore the picture).
