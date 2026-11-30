@@ -147,6 +147,7 @@ public sealed class CharacterCustomizer : MonoBehaviour {
         var (r, i) = morphs[morphIndex];
         return $"Morph {morphIndex + 1}/{morphs.Count}: {r.sharedMesh.GetBlendShapeName(i)} {r.GetBlendShapeWeight(i):F0}%";
     }
+    public float SelectedMorphWeight => morphs.Count == 0 ? 0 : morphs[morphIndex].Item1.GetBlendShapeWeight(morphs[morphIndex].Item2);
     public string SelectMorph(int step) { if (morphs.Count > 0) morphIndex = ((morphIndex + step) % morphs.Count + morphs.Count) % morphs.Count; return MorphStatus(); }
     public string ChangeMorph(float step) {
         if (morphs.Count == 0) return MorphStatus();

@@ -87,13 +87,21 @@ public sealed class HandContacts : MonoBehaviour {
         r = new Ray(origin, dir.normalized); return true;
     }
 
+    WorldSlider dragging; bool selectHeld;
     void UpdatePointer() {
-        WorldButton target = null; bool show = false; Vector3 end = Vector3.zero;
+        WorldButton target = null; WorldSlider slider = null; bool show = false; Vector3 end = Vector3.zero;
         if (PointerRay(out var r)) {
             bool hit = Physics.Raycast(r, out var h, 3f, ~(1 << HandLayer), QueryTriggerInteraction.Collide);
-            if (hit) target = h.collider.GetComponentInParent<WorldButton>();
-            // Controllers always show the ray; hands only while aiming at a button (no clutter while touching things).
-            show = ControllerActive || target;
+            if (hit) { target = h.collider.GetComponentInParent<WorldButton>(); slider = h.collider.GetComponent<WorldSlider>(); }
+            // Sliders: drag while trigger is held / hand pinches; keeps dragging if the ray slips off the track.
+            if (!selectHeld) dragging = null;
+            else if (!dragging && slider) dragging = slider;
+            if (dragging) {
+                var plane = new Plane(dragging.transform.forward, dragging.transform.position);
+                if (plane.Raycast(r, out float dist)) dragging.Drag(r.GetPoint(dist));
+            }
+            // Controllers always show the ray; hands only while aiming at a control (no clutter while touching things).
+            show = ControllerActive || target || slider || dragging;
             end = hit ? h.point : r.origin + r.direction * 1.2f;
             if (show) { ray.SetPosition(0, r.origin); ray.SetPosition(1, end); }
             rayDot.gameObject.SetActive(show && hit); if (hit) rayDot.position = h.point;
@@ -119,7 +127,7 @@ public sealed class HandContacts : MonoBehaviour {
         if (!anchor) return;
         subsystems.Clear(); SubsystemManager.GetSubsystems(subsystems);
         XRHandSubsystem sub = subsystems.Find(s => s.running);
-        System.Array.Clear(valid, 0, valid.Length); tracked = false; ControllerActive = false;
+        System.Array.Clear(valid, 0, valid.Length); tracked = false; ControllerActive = false; bool prevSelect = selectHeld; selectHeld = false;
         if (sub != null) {
             var hand = left ? sub.leftHand : sub.rightHand;
             if (hand.isTracked) for (int i = 0; i < joints.Length; i++)
@@ -129,6 +137,7 @@ public sealed class HandContacts : MonoBehaviour {
         if (tracked && valid[5] && valid[10]) {
             float pinchDist = Vector3.Distance(poses[5].position, poses[10].position);
             bool pinch = pinchDist < (wasGrabbing ? PinchOff : PinchOn);
+            selectHeld = pinchDist < (prevSelect ? PinchOff : PinchOn);
             bool grip = valid[0] && GripDistance() < (wasGrabbing ? GripOff : GripOn);
             rotation = valid[0] ? poses[0].rotation : poses[10].rotation;
             if (pinch) { point = (poses[5].position + poses[10].position) * .5f; grab = true; }
@@ -139,6 +148,7 @@ public sealed class HandContacts : MonoBehaviour {
                 poses[0] = World(new Pose(pos, rot)); valid[0] = true; point = poses[0].position; rotation = poses[0].rotation;
                 grab = XRInput.Grip(left) > (wasGrabbing ? .4f : .7f);
                 bool trigger = XRInput.Trigger(left) > (lastTrigger ? .35f : .6f);
+                selectHeld = trigger;
                 UpdatePointer();
                 if (trigger && !lastTrigger && hover) hover.Press();
                 lastTrigger = trigger;

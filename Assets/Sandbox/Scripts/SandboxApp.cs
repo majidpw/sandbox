@@ -10,7 +10,7 @@ using TrackedPoseDriver = UnityEngine.InputSystem.XR.TrackedPoseDriver;
 using CommonUsages = UnityEngine.XR.CommonUsages; // InputSystem also defines CommonUsages
 namespace QuestSandbox {
 public sealed class SandboxApp:MonoBehaviour {
-    enum Page{Main,Character,Physics,Appearance,Props,Room}
+    enum Page{Main,Character,Physics,Light,Appearance,Props,Room}
     Camera cam;Transform trackingSpace; ARCameraManager arCamera; LocalModels models; TextMesh status;GameObject panel;GameObject demo;
     readonly HandContacts[] hands=new HandContacts[2]; LightingRig lighting; RoomCalibration room; PerformanceGovernor perf; Transform propsRoot; MoveHandle moveHandle;
     bool passthrough=true;PhysicsMode mode=PhysicsMode.PoseSprings;int index;string message="Starting XR...";string[] files=System.Array.Empty<string>();
@@ -113,87 +113,92 @@ public sealed class SandboxApp:MonoBehaviour {
     }
     string libraryError;float nextScan;
 
+    // ---- menu: rounded panel, tab bar, status card, two-column controls, toggles and sliders (VRUI)
+    static readonly (Page page,string name)[] Tabs={(Page.Main,"Home"),(Page.Character,"Character"),(Page.Appearance,"Look"),(Page.Physics,"Physics"),(Page.Light,"Light"),(Page.Props,"Props"),(Page.Room,"Room")};
     void CreatePanel(){
         panel=new GameObject("Control panel");panel.transform.position=new Vector3(0,1.35f,.8f);panel.transform.rotation=Quaternion.identity;
-        status=Label(panel.transform,"",new Vector3(0,.25f,-.03f),.005f,TextAnchor.MiddleCenter);status.color=Color.white;var sf=status.gameObject.AddComponent<LabelFit>();sf.maxWidth=.8f;sf.maxHeight=.2f;
-        var back=Visuals.Primitive(PrimitiveType.Cube);back.name="Status background";Destroy(back.GetComponent<Collider>());back.transform.SetParent(panel.transform,false);back.transform.localPosition=new Vector3(0,.25f,.005f);back.transform.localScale=new Vector3(.82f,.21f,.01f);Visuals.Paint(back,new Color(.05f,.07f,.09f),false);
-        MakeButton("Hide menu",.31f,.39f,ToggleMenu,.2f,.055f);
+        var P=panel.transform;
+        VRUI.Rect(P,new Vector3(0,-.1f,.012f),1f,1.22f,.04f,VRUI.PanelColor,"Background");
+        VRUI.Text(P,"Quest Sandbox",new Vector3(-.46f,.455f,-.004f),.007f,.4f,.045f,TextAnchor.MiddleLeft,VRUI.Dim);
+        VRUI.Button(P,"Hide",new Vector3(.4f,.455f,0),.15f,.05f,ToggleMenu);
+        for(int i=0;i<Tabs.Length;i++){var tab=Tabs[i];bool on=tab.page==page;
+            VRUI.Button(P,tab.name,new Vector3(-.43f+i*.1433f,.385f,0),.135f,.06f,()=>SwitchPage(tab.page),on?VRUI.Accent:VRUI.Card);}
+        VRUI.Rect(P,new Vector3(0,.255f,.006f),.94f,.17f,.02f,VRUI.Card,"Status card");
+        status=VRUI.Text(P,"",new Vector3(0,.255f,-.004f),.005f,.9f,.15f);
+        float y=.125f;
+        void Pair(string a,System.Action fa,string b,System.Action fb){if(a!=null)VRUI.Button(P,a,new Vector3(-.237f,y,0),.46f,.072f,fa);if(b!=null)VRUI.Button(P,b,new Vector3(.237f,y,0),.46f,.072f,fb);y-=.086f;}
+        void Wide(string a,System.Action fa){VRUI.Button(P,a,new Vector3(0,y,0),.94f,.072f,fa);y-=.086f;}
+        void Toggles(string a,System.Func<bool> ga,System.Action fa,string b,System.Func<bool> gb,System.Action fb){VRUI.Toggle(P,a,new Vector3(-.237f,y,0),.46f,.072f,ga,fa);if(b!=null)VRUI.Toggle(P,b,new Vector3(.237f,y,0),.46f,.072f,gb,fb);y-=.086f;}
+        void Slide(string a,float mn,float mx,System.Func<float> g,System.Action<float> st,System.Func<float,string> f){y-=.012f;VRUI.Slider(P,a,new Vector3(0,y,0),.88f,mn,mx,g,st,f);y-=.09f;}
+        string Pct(float v)=>$"{v*100:F0}%";
         switch(page){
         case Page.Character:
-            MakeButton("Face me",-.21f,.08f,()=>Direct(c=>c.Turn(0)));MakeButton("Face away",.21f,.08f,()=>Direct(c=>c.Turn(180)));
-            MakeButton("Turn left",-.21f,-.045f,()=>Direct(c=>c.Turn(-90)));MakeButton("Turn right",.21f,-.045f,()=>Direct(c=>c.Turn(90)));
-            MakeButton("Follow gaze",-.21f,-.17f,()=>Direct(c=>c.SetGaze(CharacterDirection.GazeMode.FollowViewer)));MakeButton("Avert gaze",.21f,-.17f,()=>Direct(c=>c.SetGaze(CharacterDirection.GazeMode.Away)));
-            MakeButton("Neutral gaze",-.21f,-.295f,()=>Direct(c=>c.SetGaze(CharacterDirection.GazeMode.Neutral)));MakeButton("Original pose",.21f,-.295f,()=>{poseName="Rest";Direct(c=>c.Neutral());});
-            MakeButton("T calibration",-.21f,-.42f,()=>Direct(c=>c.Calibration()));MakeButton("Next pose",.21f,-.42f,NextPose);
-            MakeButton("Reach prop",-.21f,-.545f,()=>Direct(c=>c.SetReach(CharacterDirection.ReachMode.NearestProp)));MakeButton("Reach my hand",.21f,-.545f,()=>Direct(c=>c.SetReach(CharacterDirection.ReachMode.ViewerHand)));
-            MakeButton("Stop reach",-.21f,-.67f,()=>Direct(c=>c.SetReach(CharacterDirection.ReachMode.None)));MakeButton("Main menu",.21f,-.67f,()=>SwitchPage(Page.Main));
-            break;
-        case Page.Physics:
-            MakeButton("Physics mode",-.21f,.08f,CycleMode);MakeButton("Reload model",.21f,.08f,LoadSelected);
-            MakeButton("Muscle -",-.21f,-.045f,()=>Muscle(-.1f));MakeButton("Muscle +",.21f,-.045f,()=>Muscle(.1f));
-            MakeButton("Recover / get up",-.21f,-.17f,Recover);MakeButton("Auto recover",.21f,-.17f,()=>{SandboxSettings.AutoRecover=!SandboxSettings.AutoRecover;message="Auto recover "+(SandboxSettings.AutoRecover?"ON":"OFF");});
-            MakeButton("Hair/cloth motion",-.21f,-.295f,()=>{SandboxSettings.SecondaryMotion=!SandboxSettings.SecondaryMotion;message=$"Secondary motion {(SandboxSettings.SecondaryMotion?"ON":"OFF")} ({models.SecondaryJoints} joints in current model)";});
-            MakeButton("Hand proxies",.21f,-.295f,()=>{SandboxSettings.ShowHandProxies=!SandboxSettings.ShowHandProxies;message="Hand proxy spheres "+(SandboxSettings.ShowHandProxies?"visible":"hidden")+" (collision unchanged)";});
-            MakeButton("Next pose",-.21f,-.42f,NextPose);MakeButton("Rest pose",.21f,-.42f,()=>{poseName="Rest";Direct(c=>c.Neutral());});
-            MakeButton("Lighting preset",-.21f,-.545f,()=>message=lighting.NextPreset());MakeButton("Shadows",.21f,-.545f,()=>message=lighting.ToggleShadows());
-            MakeButton("Light -",-.21f,-.67f,()=>message=lighting.Brighter(-.15f));MakeButton("Light +",.21f,-.67f,()=>message=lighting.Brighter(.15f));
-            MakeButton("Light follows me",-.21f,-.795f,()=>message=lighting.ToggleFollow());
-            MakeButton("Realistic skin",.21f,-.795f,()=>{SandboxSettings.RealisticSkin=!SandboxSettings.RealisticSkin;message="Realistic skin shading "+(SandboxSettings.RealisticSkin?"ON":"OFF")+" (applies on the next load).";});
-            MakeButton("Soft skin touch",-.21f,-.92f,()=>{SandboxSettings.SoftTouch=!SandboxSettings.SoftTouch;message="Soft skin under your fingers "+(SandboxSettings.SoftTouch?"ON":"OFF")+(SandboxSettings.RealisticSkin?"":" (needs Realistic skin ON)");});
-            MakeButton("Main menu",.21f,-.92f,()=>SwitchPage(Page.Main));
+            Pair("Face me",()=>Direct(c=>c.Turn(0)),"Face away",()=>Direct(c=>c.Turn(180)));
+            Pair("Turn left",()=>Direct(c=>c.Turn(-90)),"Turn right",()=>Direct(c=>c.Turn(90)));
+            Pair("Eye contact",()=>Direct(c=>c.SetGaze(CharacterDirection.GazeMode.FollowViewer)),"Look away",()=>Direct(c=>c.SetGaze(CharacterDirection.GazeMode.Away)));
+            Pair("Neutral gaze",()=>Direct(c=>c.SetGaze(CharacterDirection.GazeMode.Neutral)),"Next pose",NextPose);
+            Pair("Original pose",()=>{poseName="Rest";Direct(c=>c.Neutral());},"T calibration",()=>Direct(c=>c.Calibration()));
+            Pair("Reach for prop",()=>Direct(c=>c.SetReach(CharacterDirection.ReachMode.NearestProp)),"Reach my hand",()=>Direct(c=>c.SetReach(CharacterDirection.ReachMode.ViewerHand)));
+            Pair("Stop reaching",()=>Direct(c=>c.SetReach(CharacterDirection.ReachMode.None)),"Recover / get up",Recover);
+            Toggles("Idle life",()=>SandboxSettings.IdleLife,()=>{SandboxSettings.IdleLife=!SandboxSettings.IdleLife;},null,null,null);
             break;
         case Page.Appearance:
-            MakeButton("Outfits…",-.21f,.08f,()=>OpenAttachmentGallery("outfit"));MakeButton("Hair…",.21f,.08f,()=>OpenAttachmentGallery("hair"));
-            MakeButton("Next accessory",-.21f,-.045f,()=>Custom(c=>{accessoryIndex++;var a=c.Accessories();return a.Count==0?"No accessory layers on this outfit.":$"Accessory: {a[accessoryIndex%a.Count].gameObject.name.Split(':').Last()}";}));
-            MakeButton("Show/hide accessory",.21f,-.045f,()=>Custom(c=>c.ToggleAccessory(accessoryIndex)));
-            MakeButton("Skin tone",-.21f,-.17f,()=>Custom(c=>c.NextSkinTone()));MakeButton("Hair colour",.21f,-.17f,()=>Custom(c=>c.NextHairColor()));
-            MakeButton("Older",-.21f,-.295f,()=>Custom(c=>c.Age(.2f)));MakeButton("Less aged",.21f,-.295f,()=>Custom(c=>c.Age(-.2f)));
-            MakeButton("Height -",-.21f,-.42f,()=>Height(-.025f));MakeButton("Height +",.21f,-.42f,()=>Height(.025f));
-            MakeButton("Prev morph",-.21f,-.545f,()=>Custom(c=>c.SelectMorph(-1)));MakeButton("Next morph",.21f,-.545f,()=>Custom(c=>c.SelectMorph(1)));
-            MakeButton("Morph -10%",-.21f,-.67f,()=>Custom(c=>c.ChangeMorph(-10)));MakeButton("Morph +10%",.21f,-.67f,()=>Custom(c=>c.ChangeMorph(10)));
-            MakeButton("Next overlay",-.21f,-.795f,()=>Custom(c=>c.NextOverlay()));MakeButton("Overlay on/off",.21f,-.795f,()=>Custom(c=>c.ToggleOverlay()));
-            MakeButton("Main menu",0,-.92f,()=>SwitchPage(Page.Main));
+            Pair("Outfits…",()=>OpenAttachmentGallery("outfit"),"Hair…",()=>OpenAttachmentGallery("hair"));
+            Pair("Next accessory",()=>Custom(c=>{accessoryIndex++;var a=c.Accessories();return a.Count==0?"No accessory layers on this outfit.":$"Accessory: {a[accessoryIndex%a.Count].gameObject.name.Split(':').Last()}";}),"Show/hide accessory",()=>Custom(c=>c.ToggleAccessory(accessoryIndex)));
+            Pair("Skin tone",()=>Custom(c=>c.NextSkinTone()),"Hair colour",()=>Custom(c=>c.NextHairColor()));
+            Pair("Next overlay",()=>Custom(c=>c.NextOverlay()),"Overlay on/off",()=>Custom(c=>c.ToggleOverlay()));
+            Slide("Height",SandboxSettings.MinScale,SandboxSettings.MaxScale,()=>SandboxSettings.CharacterScale,v=>Height(v-SandboxSettings.CharacterScale),v=>$"x{v:F2}");
+            Slide("Age",0,1,()=>Customizer()?Customizer().Aging:0,v=>{var c=Customizer();if(c)message=c.Age(v-c.Aging);},Pct);
+            Pair("< Morph",()=>Custom(c=>c.SelectMorph(-1)),"Morph >",()=>Custom(c=>c.SelectMorph(1)));
+            Slide("Selected morph",0,100,()=>Customizer()?Customizer().SelectedMorphWeight:0,v=>{var c=Customizer();if(c)message=c.ChangeMorph(v-c.SelectedMorphWeight);},v=>$"{v:F0}%");
+            break;
+        case Page.Physics:
+            Pair("Physics mode",CycleMode,"Reload model",LoadSelected);
+            Slide("Muscle strength",0,1,()=>SandboxSettings.MuscleStrength,v=>{SandboxSettings.MuscleStrength=v;},Pct);
+            Pair("Recover / get up",Recover,"Next pose",NextPose);
+            Toggles("Auto recover",()=>SandboxSettings.AutoRecover,()=>{SandboxSettings.AutoRecover=!SandboxSettings.AutoRecover;},
+                    "Hair/cloth motion",()=>SandboxSettings.SecondaryMotion,()=>{SandboxSettings.SecondaryMotion=!SandboxSettings.SecondaryMotion;});
+            Toggles("Soft skin touch",()=>SandboxSettings.SoftTouch,()=>{SandboxSettings.SoftTouch=!SandboxSettings.SoftTouch;},
+                    "Hand spheres",()=>SandboxSettings.ShowHandProxies,()=>{SandboxSettings.ShowHandProxies=!SandboxSettings.ShowHandProxies;});
+            Toggles("Props stay put",()=>SandboxSettings.PropsStay,()=>{SandboxSettings.PropsStay=!SandboxSettings.PropsStay;},null,null,null);
+            break;
+        case Page.Light:
+            Pair("Lighting preset",()=>message=lighting.NextPreset(),"Passthrough",TogglePassthrough);
+            Slide("Brightness",.3f,2f,()=>lighting.Exposure,v=>message=lighting.Brighter(v-lighting.Exposure),Pct);
+            Toggles("Shadows",()=>lighting.Shadows,()=>message=lighting.ToggleShadows(),"Light follows me",()=>lighting.Follow,()=>message=lighting.ToggleFollow());
+            Toggles("Realistic skin",()=>SandboxSettings.RealisticSkin,()=>{SandboxSettings.RealisticSkin=!SandboxSettings.RealisticSkin;message="Realistic skin applies on the next load.";},
+                    "Auto resolution",()=>SandboxSettings.AutoResolution,()=>{SandboxSettings.AutoResolution=!SandboxSettings.AutoResolution;});
+            Slide("Foveation (edge detail saving)",0,1,()=>SandboxSettings.Foveation,v=>{SandboxSettings.Foveation=Mathf.Round(v*4)/4;},Pct);
             break;
         case Page.Props:
-            MakeButton("Flashlight",-.21f,.08f,()=>Spawn("Flashlight"));MakeButton("Stick",.21f,.08f,()=>Spawn("Stick"));
-            MakeButton("Prop gun",-.21f,-.045f,()=>Spawn("Prop gun"));MakeButton("Rope",.21f,-.045f,()=>Spawn("Rope"));
-            MakeButton("Ball",-.21f,-.17f,()=>Spawn("Ball"));MakeButton("Clear props",.21f,-.17f,()=>{foreach(Transform t in propsRoot)Destroy(t.gameObject);message="Props cleared.";});
-            MakeButton("Props stay/fall",-.21f,-.295f,()=>{SandboxSettings.PropsStay=!SandboxSettings.PropsStay;message=SandboxSettings.PropsStay?"Released props stay where you leave them.":"Released props fall and can be thrown.";});
-            MakeButton("Select flashlight",.21f,-.295f,()=>Flash(h=>{flashlightIndex++;return h.Describe(flashlightIndex%HandLight.Active.Count);},false));
-            MakeButton("Flashlight on/off",-.21f,-.42f,()=>Flash(h=>{h.Toggle();return h.Describe(HandLight.Active.IndexOf(h));}));
-            MakeButton("Flashlight colour",.21f,-.42f,()=>Flash(h=>{h.NextColor();return h.Describe(HandLight.Active.IndexOf(h));}));
-            MakeButton("Flashlight -",-.21f,-.545f,()=>Flash(h=>{h.Brightness(-.4f);return h.Describe(HandLight.Active.IndexOf(h));}));
-            MakeButton("Flashlight +",.21f,-.545f,()=>Flash(h=>{h.Brightness(.4f);return h.Describe(HandLight.Active.IndexOf(h));}));
-            MakeButton("Beam narrower",-.21f,-.67f,()=>Flash(h=>{h.Widen(-8);return h.Describe(HandLight.Active.IndexOf(h));}));
-            MakeButton("Beam wider",.21f,-.67f,()=>Flash(h=>{h.Widen(8);return h.Describe(HandLight.Active.IndexOf(h));}));
-            MakeButton("Main menu",0,-.795f,()=>SwitchPage(Page.Main));
+            Pair("Flashlight",()=>Spawn("Flashlight"),"Stick",()=>Spawn("Stick"));
+            Pair("Prop gun",()=>Spawn("Prop gun"),"Rope",()=>Spawn("Rope"));
+            Pair("Ball",()=>Spawn("Ball"),"Clear props",()=>{foreach(Transform t in propsRoot)Destroy(t.gameObject);message="Props cleared.";});
+            Pair("Select flashlight",()=>Flash(h=>{flashlightIndex++;return h.Describe(flashlightIndex%HandLight.Active.Count);},false),"Flashlight on/off",()=>Flash(h=>{h.Toggle();return h.Describe(HandLight.Active.IndexOf(h));}));
+            Pair("Flashlight colour",()=>Flash(h=>{h.NextColor();return h.Describe(HandLight.Active.IndexOf(h));}),null,null);
+            Slide("Flashlight brightness",.3f,6f,()=>SelectedLight()?SelectedLight().Spot.intensity:0,v=>Flash(h=>{h.Brightness(v-h.Spot.intensity);return h.Describe(HandLight.Active.IndexOf(h));}),v=>$"{v:F1}");
+            Slide("Beam width",15f,80f,()=>SelectedLight()?SelectedLight().Spot.spotAngle:0,v=>Flash(h=>{h.Widen(v-h.Spot.spotAngle);return h.Describe(HandLight.Active.IndexOf(h));}),v=>$"{v:F0}°");
             break;
         case Page.Room:
-            MakeButton("Auto calibrate room",-.21f,.08f,()=>{message=room.Calibrate();});MakeButton("Touch floor",.21f,.08f,()=>{message=room.StartTouchFloor();});
-            MakeButton("Save scene",-.21f,-.045f,SaveScene);MakeButton("Load scene",.21f,-.045f,LoadScene);
-            MakeButton("Scene slot",-.21f,-.17f,()=>{sceneSlot=sceneSlot%3+1;message=$"Scene slot {sceneSlot}{(File.Exists(SceneStore.PathFor(sceneSlot))?" (saved)":" (empty)")}";});
-            MakeButton("Photo",.21f,-.17f,Photo);
-            MakeButton("Foveation",-.21f,-.295f,()=>{SandboxSettings.Foveation=SandboxSettings.Foveation>=.99f?0f:SandboxSettings.Foveation+.25f;message="Fixed foveated rendering "+(SandboxSettings.Foveation*100).ToString("F0")+"%";});
-            MakeButton("Auto resolution",.21f,-.295f,()=>{SandboxSettings.AutoResolution=!SandboxSettings.AutoResolution;message="Dynamic resolution "+(SandboxSettings.AutoResolution?"ON":"OFF");});
-            MakeButton("Idle life",-.21f,-.42f,()=>{SandboxSettings.IdleLife=!SandboxSettings.IdleLife;message="Blinking/breathing/eye movement "+(SandboxSettings.IdleLife?"ON":"OFF");});
-            MakeButton("Room status",.21f,-.42f,()=>{message=room.Status();});
-            MakeButton("Main menu",0,-.545f,()=>SwitchPage(Page.Main));
+            Pair("Auto calibrate room",()=>{message=room.Calibrate();},"Touch the floor",()=>{message=room.StartTouchFloor();});
+            Pair("Save scene",SaveScene,"Load scene",LoadScene);
+            Pair("Scene slot",()=>{sceneSlot=sceneSlot%3+1;message=$"Scene slot {sceneSlot}{(File.Exists(SceneStore.PathFor(sceneSlot))?" (saved)":" (empty)")}";},"Photo",Photo);
+            Pair("Room status",()=>{message=room.Status();},"Recenter menu",RecenterPanel);
             break;
         default:
-            MakeButton("Previous",-.21f,.08f,()=>{if(files.Length>0)index=(index+files.Length-1)%files.Length;});
-            MakeButton("Next",.21f,.08f,()=>{if(files.Length>0)index=(index+1)%files.Length;});
-            MakeButton("Load GLB",-.21f,-.045f,LoadSelected);MakeButton("Choose model…",.21f,-.045f,OpenModelGallery);
-            MakeButton("Passthrough",-.21f,-.17f,()=>{passthrough=!passthrough;arCamera.enabled=passthrough;cam.backgroundColor=passthrough?Color.clear:new Color(.07f,.1f,.15f,1);});
-            MakeButton("Physics mode",.21f,-.17f,CycleMode);
-            MakeButton("Remove",-.21f,-.295f,()=>{if(!models.Busy)models.Clear();});MakeButton("Reset demo",.21f,-.295f,SpawnDemo);
-            MakeButton("Recenter menu",-.21f,-.42f,RecenterPanel);MakeButton("Reset character",.21f,-.42f,LoadSelected);
-            MakeButton("Appearance",-.21f,-.545f,()=>SwitchPage(Page.Appearance));MakeButton("Props & lights",.21f,-.545f,()=>SwitchPage(Page.Props));
-            MakeButton("Character controls",-.21f,-.67f,()=>SwitchPage(Page.Character));MakeButton("Physics & lighting",.21f,-.67f,()=>SwitchPage(Page.Physics));
-            MakeButton("Room & scene",0,-.795f,()=>SwitchPage(Page.Room));
+            Wide("Choose character…",OpenModelGallery);
+            Pair("< Previous",()=>{if(files.Length>0)index=(index+files.Length-1)%files.Length;},"Next >",()=>{if(files.Length>0)index=(index+1)%files.Length;});
+            Pair("Load selected",LoadSelected,"Reset character",LoadSelected);
+            Pair("Physics mode",CycleMode,"Passthrough",TogglePassthrough);
+            Pair("Remove character",()=>{if(!models.Busy)models.Clear();},"Reset demo objects",SpawnDemo);
+            Pair("Recenter menu",RecenterPanel,"Photo",Photo);
             break;
         }
         RecenterPanel();
     }
+    CharacterCustomizer Customizer()=>models&&models.Current?models.Current.GetComponent<CharacterCustomizer>():null;
+    HandLight SelectedLight()=>HandLight.Active.Count==0?null:HandLight.Active[flashlightIndex%HandLight.Active.Count];
+    void TogglePassthrough(){passthrough=!passthrough;arCamera.enabled=passthrough;cam.backgroundColor=passthrough?Color.clear:new Color(.07f,.1f,.15f,1);message="Passthrough "+(passthrough?"ON":"OFF");}
 
     // ---- menu visibility: left menu button, the "Hide menu" button, or the floating "Menu" bubble
     //      that follows the left hand/controller while the panel is hidden.
@@ -203,16 +208,20 @@ public sealed class SandboxApp:MonoBehaviour {
         if(panel)panel.SetActive(!menuHidden);
         if(menuHidden){if(Gallery.Current)Destroy(Gallery.Current.gameObject);}else RecenterPanel();
         if(!menuBubble){
-            menuBubble=Visuals.Primitive(PrimitiveType.Sphere);menuBubble.name="Menu bubble";menuBubble.transform.localScale=Vector3.one*.045f;
-            Visuals.Paint(menuBubble,new Color(.25f,.65f,.85f),false);menuBubble.GetComponent<Collider>().isTrigger=true;menuBubble.AddComponent<WorldButton>().action=()=>{if(menuHidden)ToggleMenu();};
-            var t=Label(menuBubble.transform,"Menu",new Vector3(0,.9f,0),.06f,TextAnchor.MiddleCenter);t.characterSize=.08f;
+            // Quick bar that follows the left hand/controller while the main menu is hidden.
+            menuBubble=new GameObject("Quick menu");var Q=menuBubble.transform;
+            VRUI.Rect(Q,new Vector3(0,0,.006f),.46f,.075f,.03f,VRUI.PanelColor,"Background");
+            VRUI.Button(Q,"Menu",new Vector3(-.165f,0,0),.1f,.055f,()=>{if(menuHidden)ToggleMenu();},VRUI.Accent);
+            VRUI.Button(Q,"Physics",new Vector3(-.055f,0,0),.1f,.055f,CycleMode);
+            VRUI.Button(Q,"Passthru",new Vector3(.055f,0,0),.1f,.055f,TogglePassthrough);
+            VRUI.Button(Q,"Photo",new Vector3(.165f,0,0),.1f,.055f,Photo);
         }
         menuBubble.SetActive(menuHidden);
     }
     void UpdateMenuBubble(){
         if(!menuBubble||!menuHidden)return;
         var palm=hands[0]?hands[0].PalmPosition:null;
-        var target=palm.HasValue?palm.Value+Vector3.up*.09f:cam.transform.position+cam.transform.forward*.45f-cam.transform.up*.25f;
+        var target=palm.HasValue?palm.Value+Vector3.up*.11f:cam.transform.position+cam.transform.forward*.45f-cam.transform.up*.25f;
         menuBubble.transform.position=Vector3.Lerp(menuBubble.transform.position,target,1-Mathf.Exp(-12f*Time.deltaTime));
         var look=menuBubble.transform.position-cam.transform.position;if(look.sqrMagnitude>1e-4f)menuBubble.transform.rotation=Quaternion.LookRotation(look);
     }
