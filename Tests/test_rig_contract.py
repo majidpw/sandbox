@@ -114,6 +114,41 @@ class DuplicateBodies(unittest.TestCase):
         self.assertEqual(len(dropped), 1)
 
 
+class NormalMaps(unittest.TestCase):
+    def _packed(self, x, y):
+        from PIL import Image
+        n = 16
+        a = np.zeros((n, n, 4), np.uint8)
+        a[..., 0] = 255; a[..., 1] = int((y * .5 + .5) * 255); a[..., 2] = int((y * .5 + .5) * 255); a[..., 3] = int((x * .5 + .5) * 255)
+        a[0, 0, 3] = 120   # some variation, as in a real map
+        return Image.fromarray(a, 'RGBA')
+
+    def test_vam_packed_normal_map_is_unpacked(self):
+        out = np.asarray(tx.normal_map(self._packed(.2, -.1)), np.float32) / 255 * 2 - 1
+        self.assertAlmostEqual(float(np.median(out[..., 0])), .2, delta=.02)
+        self.assertAlmostEqual(float(np.median(out[..., 1])), -.1, delta=.02)
+        self.assertGreater(float(out[..., 2].mean()), .9)          # facing outwards: no black skin
+
+    def test_standard_normal_map_kept_and_broken_one_rejected(self):
+        from PIL import Image
+        flat = Image.new('RGB', (8, 8), (128, 128, 255))
+        self.assertEqual(np.asarray(tx.normal_map(flat)).tolist(), np.asarray(flat).tolist())
+        self.assertIsNone(tx.normal_map(Image.new('RGBA', (8, 8), (255, 128, 128, 255))))   # packed, alpha lost
+
+
+class UnusedMaterials(unittest.TestCase):
+    def test_pruned_and_renumbered(self):
+        from vam import pipeline, qsx
+        class Ch: pass
+        ch = Ch(); ch.materials = ['a', 'b', 'c', 'd']
+        m = qsx.QMesh('m', 'body', np.zeros((3, 3), np.float32), np.zeros((3, 2), np.float32))
+        m.submeshes = [(1, np.array([[0, 1, 2]])), (3, np.array([[0, 2, 1]]))]
+        ch.meshes = [m]
+        self.assertEqual(pipeline.prune_unused_materials(ch), 2)
+        self.assertEqual(ch.materials, ['b', 'd'])
+        self.assertEqual([mi for mi, _ in m.submeshes], [0, 1])
+
+
 class SkinTone(unittest.TestCase):
     def test_regions_match_torso(self):
         from PIL import Image

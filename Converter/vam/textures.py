@@ -118,3 +118,27 @@ def apply_gain(img, gain):
         bands[c] = bands[c].point(lambda v, g=g: min(255, int(v * g + .5)))
     out = Image.merge('RGBA', bands)
     return out if img.mode == 'RGBA' else out.convert(img.mode if img.mode in ('RGB', 'RGBA') else 'RGB')
+
+
+def normal_map(img):
+    """Tangent-space normal map as standard RGB (x, y, z) or None if it cannot be trusted.
+    VaM/Unity keep normal maps 'DXT5nm'-packed: red is constant 1, x is in ALPHA, y in GREEN (z must be
+    rebuilt). Captured as-is and saved as RGB, that reads as a normal pointing sideways and renders the
+    whole character black on the Quest. Packed maps are unpacked; a map whose normals still do not
+    face outwards (blue = z low) is rejected (no normal map is far better than a black character)."""
+    import numpy as np
+    a = np.asarray(img.convert('RGBA'), np.float32) / 255.0
+    r, g, b, al = a[..., 0], a[..., 1], a[..., 2], a[..., 3]
+    if r.mean() > .96 and r.std() < .03:                                 # DXT5nm / AG-packed (red is constant 1)
+        if al.mean() > .98 and al.std() < .01:                            # alpha lost: nothing to rebuild x from
+            return None
+        x, y = al * 2 - 1, g * 2 - 1
+    else:
+        x, y = r * 2 - 1, g * 2 - 1
+        if (b * 2 - 1).mean() > .5:                                       # already a standard normal map
+            return img.convert('RGB')
+    z = np.sqrt(np.clip(1 - x * x - y * y, 0, 1))
+    if z.mean() < .5:
+        return None
+    out = np.stack([x, y, z], -1) * .5 + .5
+    return Image.fromarray(np.clip(out * 255 + .5, 0, 255).astype(np.uint8), 'RGB')

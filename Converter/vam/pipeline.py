@@ -329,6 +329,19 @@ def drop_overlapping_body_meshes(ch, body, tol=.004, share=.8):
     return dropped
 
 
+def prune_unused_materials(ch):
+    """Drops materials that no mesh references and renumbers the submeshes. Returns how many."""
+    used = sorted({mi for m in ch.meshes for mi, _ in m.submeshes if mi is not None and mi >= 0})
+    if len(used) == len(ch.materials):
+        return 0
+    remap = {old: new for new, old in enumerate(used)}
+    removed = len(ch.materials) - len(used)
+    ch.materials = [ch.materials[i] for i in used]
+    for m in ch.meshes:
+        m.submeshes = [(remap.get(mi, -1) if mi is not None and mi >= 0 else mi, tri) for mi, tri in m.submeshes]
+    return removed
+
+
 def run_blender_weights(vertices, triangles, bones, blender):
     """Bone-heat on the WELDED surface: VaM's render mesh is split at every UV seam, which leaves
     Blender many loose islands and makes bone-heat fail for the whole body. Vertices at the same
@@ -570,6 +583,9 @@ def _convert(path, out, opts, log, report):
     if merged:
         report['warnings'].append(f'{merged} duplicate material(s) (same name, settings and textures) merged; '
                                   'their meshes share one copy of each texture.')
+    unused = prune_unused_materials(ch)
+    if unused:
+        report['warnings'].append(f'{unused} material(s) used by no mesh (e.g. of a removed duplicate body) left out: smaller file, less Quest memory.')
     budget = tx.QUALITY[opts.mode]
     wmats, tex_report = [], []
     body_materials = {mi for mi, _ in body.submeshes}
@@ -606,8 +622,12 @@ def _convert(path, out, opts, log, report):
             wm.base_image = tx.encode(img, 'diffuse'); entry['diffuse_output_px'] = list(img.size); entry['resized'] = resized
         if 'normal' in m.textures:
             try:
-                nimg, nres = tx.fit(tx.open_image(m.textures['normal']).convert('RGB'), limit_px)
-                wm.normal_image = tx.encode(nimg, 'normal'); entry['normal_output_px'] = list(nimg.size)
+                normal = tx.normal_map(tx.open_image(m.textures['normal']))
+                if normal is None:
+                    report['warnings'].append(f'{m.name}: normal map unusable (packed format without data); left out so the skin is not dark.')
+                else:
+                    nimg, nres = tx.fit(normal, limit_px)
+                    wm.normal_image = tx.encode(nimg, 'normal'); entry['normal_output_px'] = list(nimg.size)
             except Exception as e:
                 report['warnings'].append(f'{m.name}: normal map unreadable ({e})')
         ignored = [k for k in m.textures if k in ('specular', 'gloss')]
