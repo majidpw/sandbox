@@ -29,6 +29,8 @@ public sealed class HandContacts : MonoBehaviour {
     public bool Tracked => tracked;
     public bool ControllerActive { get; private set; }
     public static readonly List<HandContacts> All = new();
+    public static bool LeftPointerBlocked;   // the left hand holds the pose menu
+    Collider poke;
     void OnEnable() { if (!All.Contains(this)) All.Add(this); }
     // Fingertip points for soft skin touch: 5 tracked fingertips, or the controller nose.
     public void TouchPoints(List<Vector3> into) {
@@ -66,6 +68,10 @@ public sealed class HandContacts : MonoBehaviour {
         var dot = Visuals.Primitive(PrimitiveType.Sphere); dot.name = "Pointer dot"; Destroy(dot.GetComponent<Collider>());
         dot.transform.SetParent(transform, false); dot.transform.localScale = Vector3.one * .012f; Visuals.Paint(dot, color, false);
         rayDot = dot.transform; dot.SetActive(false);
+        // Controller "fingertip": touches menu buttons directly (trigger only, never pushes anything).
+        var pk = new GameObject((left ? "L" : "R") + " controller poke"); pk.layer = HandLayer; pk.transform.SetParent(transform, false);
+        var sc = pk.AddComponent<SphereCollider>(); sc.radius = .012f; sc.isTrigger = true; poke = sc;
+        var prb = pk.AddComponent<Rigidbody>(); prb.isKinematic = true; prb.useGravity = false;
     }
 
 
@@ -90,6 +96,7 @@ public sealed class HandContacts : MonoBehaviour {
     WorldSlider dragging; bool selectHeld;
     void UpdatePointer() {
         WorldButton target = null; WorldSlider slider = null; bool show = false; Vector3 end = Vector3.zero;
+        if (left && LeftPointerBlocked) { ray.enabled = false; rayDot.gameObject.SetActive(false); if (hover) { hover.SetHover(false); hover = null; } return; }
         if (PointerRay(out var r)) {
             bool hit = Physics.Raycast(r, out var h, 3f, ~(1 << HandLayer), QueryTriggerInteraction.Collide);
             if (hit) { target = h.collider.GetComponentInParent<WorldButton>(); slider = h.collider.GetComponent<WorldSlider>(); }
@@ -145,7 +152,8 @@ public sealed class HandContacts : MonoBehaviour {
         } else if (!tracked) {
             if (XRInput.TryPose(left, out Vector3 pos, out Quaternion rot)) {
                 ControllerActive = true;
-                poses[0] = World(new Pose(pos, rot)); valid[0] = true; point = poses[0].position; rotation = poses[0].rotation;
+                poses[0] = World(new Pose(pos, rot)); valid[0] = true;
+                poke.transform.SetPositionAndRotation(poses[0].position + poses[0].rotation * new Vector3(0, -.01f, .055f), poses[0].rotation); point = poses[0].position; rotation = poses[0].rotation;
                 grab = XRInput.Grip(left) > (wasGrabbing ? .4f : .7f);
                 bool trigger = XRInput.Trigger(left) > (lastTrigger ? .35f : .6f);
                 selectHeld = trigger;
@@ -154,6 +162,7 @@ public sealed class HandContacts : MonoBehaviour {
                 lastTrigger = trigger;
             } else lastTrigger = false;
         }
+        if (poke) poke.enabled = ControllerActive && !(left && LeftPointerBlocked);
         if (!ControllerActive) UpdatePointer();   // hand ray, or hides the ray when nothing is tracked
         if (grab) { targetPoint = point; targetRotation = rotation; }
         if (grab && !wasGrabbing) TryGrab(point, rotation, radius);

@@ -74,12 +74,13 @@ public sealed class RagdollController : MonoBehaviour {
     // bones outside the pelvis chain behind, stretching the skin back to the old spot.
     public bool MoveAnchor(Vector3 delta, float yawDegrees) {
         if (!Driven || bodies == null || !bodies[0]) return false;
-        if (Mode == PhysicsMode.PoseSprings) { pendingMove += delta; pendingYaw += yawDegrees; return true; }
+        if (Mode == PhysicsMode.PoseSprings) { pendingMove += delta; pendingRot = Quaternion.AngleAxis(yawDegrees, Vector3.up) * pendingRot; return true; }
         anchorPos += delta;
         if (Mathf.Abs(yawDegrees) > 1e-4f) anchorRot = Quaternion.AngleAxis(yawDegrees, Vector3.up) * anchorRot;
         return true;
     }
-    Vector3 pendingMove; float pendingYaw;
+    Vector3 pendingMove; Quaternion pendingRot = Quaternion.identity;
+    bool lying; float groundTimer, groundFloor; Collider[] ownColliders;
 
     // Lifts the whole rig right after creation (before the first physics step) so no fitted capsule
     // starts inside the floor: depenetration from the floor made characters jump on load.
@@ -89,15 +90,34 @@ public sealed class RagdollController : MonoBehaviour {
         Physics.SyncTransforms();
     }
 
+    // Lie down / stand up (pose-spring rigs): rigid quarter turn about the body's left-right axis.
+    public bool SetLying(bool lie) {
+        if (Mode != PhysicsMode.PoseSprings || lie == lying) return Mode == PhysicsMode.PoseSprings;
+        var right = transform.rotation * (Rest != null ? Rest.Right : Vector3.right);
+        pendingRot = Quaternion.AngleAxis(lie ? -90f : 90f, right) * pendingRot; lying = lie;
+        return true;
+    }
+    // Keeps the lowest body collider on the floor for a while (after sit/kneel/lie poses).
+    public void GroundFor(float seconds, float floorY) { groundTimer = seconds; groundFloor = floorY; }
+
+    void ApplyGrounding(float dt) {
+        if (groundTimer <= 0 || Mode != PhysicsMode.PoseSprings) return;
+        groundTimer -= dt;
+        if (ownColliders == null) { var list = new System.Collections.Generic.List<Collider>(); foreach (var b in bodies) if (b) list.AddRange(b.GetComponents<Collider>()); ownColliders = list.ToArray(); }
+        float min = float.MaxValue; foreach (var c in ownColliders) if (c) min = Mathf.Min(min, c.bounds.min.y);
+        if (min == float.MaxValue) return;
+        pendingMove.y += Mathf.Clamp((groundFloor + .004f - min) * .25f, -.03f, .03f);
+    }
+
     void ApplyPendingMove() {
-        if (pendingMove == Vector3.zero && Mathf.Abs(pendingYaw) < 1e-4f) return;
+        if (pendingMove == Vector3.zero && Quaternion.Angle(pendingRot, Quaternion.identity) < 1e-3f) return;
         var pivot = bodies[0].position;
-        var q = Quaternion.AngleAxis(pendingYaw, Vector3.up);
+        var q = pendingRot;
         transform.SetPositionAndRotation(pivot + q * (transform.position - pivot) + pendingMove, q * transform.rotation);
         Physics.SyncTransforms();                       // bodies follow their (moved) transforms this step
         foreach (var rb in bodies) if (rb && !rb.isKinematic) { rb.linearVelocity = q * rb.linearVelocity; rb.angularVelocity = q * rb.angularVelocity; }
         anchorPos = pivot + q * (anchorPos - pivot) + pendingMove; anchorRot = q * anchorRot;
-        pendingMove = Vector3.zero; pendingYaw = 0;
+        pendingMove = Vector3.zero; pendingRot = Quaternion.identity;
     }
 
     public void Recover() {
@@ -118,6 +138,7 @@ public sealed class RagdollController : MonoBehaviour {
     void FixedUpdate() {
         if (bodies == null || !bodies[0]) return;
         float dt = Time.fixedDeltaTime;
+        ApplyGrounding(dt);
         ApplyPendingMove();
         ImpactFactor = Mathf.MoveTowards(ImpactFactor, 1, .55f * dt);
         float strength = Driven ? SandboxSettings.MuscleStrength * ImpactFactor : 0;

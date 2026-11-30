@@ -45,36 +45,58 @@ public sealed class CharacterDirection : MonoBehaviour {
         return "Gaze: "+mode+(map.LeftEye?" (head + eyes)":" (head)")+", bounded to "+HeadLimit+"°.";
     }
 
+    public System.Func<float> Floor;   // room floor height (set by the app)
+    bool lyingStatic;
     public string Turn(float degrees){
-        if(!IsStatic)return "Turning is static-only. Select Physics OFF and reload.";
+        if(!IsStatic&&!(ragdoll&&ragdoll.Mode==PhysicsMode.PoseSprings))return "Turning needs Static or Pose physics mode.";
         if(!viewer)return "Viewer unavailable.";
         Vector3 d=viewer.position-transform.position;d.y=0;
         if(d.sqrMagnitude<.0001f)return "Move away slightly before turning.";
         var desired=Quaternion.Euler(0,degrees,0)*d.normalized;
         var current=rest.WorldForward(transform);current.y=0;
         if(current.sqrMagnitude<1e-6f)current=transform.forward;
-        transform.rotation=Quaternion.AngleAxis(Vector3.SignedAngle(current,desired,Vector3.up),Vector3.up)*transform.rotation;
+        float angle=Vector3.SignedAngle(current,desired,Vector3.up);
+        if(!IsStatic){ragdoll.MoveAnchor(Vector3.zero,angle);return "Turning (whole body).";}
+        transform.rotation=Quaternion.AngleAxis(angle,Vector3.up)*transform.rotation;
         return "Orientation updated (skeleton-derived facing).";
     }
 
     public string ApplyPose(string pose){
-        if(!map[Body.LeftUpperArm]||!map[Body.RightUpperArm]||!map[Body.LeftForearm]||!map[Body.RightForearm])return "Pose requires recognized upper arm and forearm bones.";
-        var targets=PoseLibrary.Compute(rest,pose);
+        if(!map.Complete)return "Pose requires a recognized humanoid skeleton.";
+        var targets=PoseLibrary.Compute(rest,pose,out var place);
+        bool lie=place==PoseLibrary.Placement.Lie;float floor=Floor!=null?Floor():0f;
         if(ragdoll){
             if(!ragdoll.Driven)return "Passive ragdoll has no muscles. Use Pose springs or Active mode.";
-            ragdoll.SetPose(targets);return "Pose target: "+pose+" (joint drives).";
+            ragdoll.SetPose(targets);
+            bool placed=ragdoll.SetLying(lie);
+            ragdoll.GroundFor(place==PoseLibrary.Placement.Stand?2f:3f,floor);
+            return "Pose: "+pose+(lie&&!placed?" (lying down needs Pose physics mode)":"")+".";
         }
-        foreach(var b in new[]{Body.LeftUpperArm,Body.LeftForearm,Body.RightUpperArm,Body.RightForearm}){
-            int i=(int)b;if(targets[i].HasValue){posedLocal[i]=targets[i].Value;map.Bones[i].localRotation=targets[i].Value;}
-        }
+        for(int i=1;i<HumanoidMap.BodyCount;i++)if(targets[i].HasValue){posedLocal[i]=targets[i].Value;map.Bones[i].localRotation=targets[i].Value;}
+        if(lie!=lyingStatic){var hips=map[Body.Hips];transform.RotateAround(hips.position,transform.rotation*rest.Right,lie?-90f:90f);lyingStatic=lie;}
+        GroundStatic(floor);
         return "Pose: "+pose+".";
+    }
+
+    // Puts the lowest point of the posed skin on the floor (static rigs): bakes the body mesh once.
+    void GroundStatic(float floor){
+        SkinnedMeshRenderer body=null;int most=0;
+        foreach(var r in GetComponentsInChildren<SkinnedMeshRenderer>())if(r.sharedMesh&&r.sharedMesh.vertexCount>most&&!r.name.StartsWith("cloth:")&&!r.name.StartsWith("hair:")){most=r.sharedMesh.vertexCount;body=r;}
+        if(!body)return;
+        var baked=new Mesh();body.BakeMesh(baked,true);
+        float min=float.MaxValue;var t=body.transform;
+        foreach(var v in baked.vertices)min=Mathf.Min(min,(t.position+t.rotation*v).y);
+        Destroy(baked);
+        if(min<float.MaxValue)transform.position+=Vector3.up*(floor-min);
     }
 
     public string Neutral(){
         reach=ReachMode.None;reachWeight=0;gaze=GazeMode.Neutral;
-        if(ragdoll){ragdoll.ResetPose();return "Rest pose targets and neutral gaze restored.";}
+        if(ragdoll){ragdoll.ResetPose();ragdoll.SetLying(false);ragdoll.GroundFor(2f,Floor!=null?Floor():0f);return "Rest pose targets and neutral gaze restored.";}
+        if(lyingStatic){transform.RotateAround(map[Body.Hips].position,transform.rotation*rest.Right,90f);lyingStatic=false;}
         for(int i=0;i<posedLocal.Length;i++)if(map.Bones[i]){posedLocal[i]=rest.Local[i];map.Bones[i].localRotation=rest.Local[i];}
         if(map[Body.Head])map[Body.Head].localRotation=headRest;if(map.Neck)map.Neck.localRotation=neckRest;
+        GroundStatic(Floor!=null?Floor():transform.position.y);
         return "Original pose and neutral gaze restored.";
     }
 

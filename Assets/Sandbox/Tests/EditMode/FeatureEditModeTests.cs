@@ -8,6 +8,33 @@ public class FeatureEditModeTests {
     GameObject a, b;
     [TearDown] public void TearDown() { if (a) Object.DestroyImmediate(a); if (b) Object.DestroyImmediate(b); foreach (var g in Object.FindObjectsByType<Grabbable>(FindObjectsSortMode.None)) if (g) Object.DestroyImmediate(g.transform.root.gameObject); }
 
+    static Vector3 Dir(HumanoidMap map, Body from, Body to) => (map[to].position - map[from].position).normalized;
+
+    [Test] public void WholeBodyPosesPointLimbsWhereIntended() {
+        a = ProceduralRig.Create(hair: false);
+        var map = HumanoidMap.Build(a);
+        var rest = RestPose.Capture(a.transform, map);
+        var fwd = a.transform.rotation * rest.Forward; var up = a.transform.rotation * rest.Up;
+        void Apply(string pose) { var t = PoseLibrary.Compute(rest, pose); for (int i = 1; i < HumanoidMap.BodyCount; i++) if (t[i].HasValue) map.Bones[i].localRotation = t[i].Value; }
+        Apply("Sit (chair)");
+        Assert.Greater(Vector3.Dot(Dir(map, Body.LeftThigh, Body.LeftShin), fwd), .9f, "thighs forward when seated");
+        Apply("Kneel");
+        Assert.Less(Vector3.Dot(Dir(map, Body.LeftThigh, Body.LeftShin), up), -.9f, "thighs down when kneeling");
+        Apply("Bend over");
+        Assert.Greater(Vector3.Dot(Dir(map, Body.Spine, Body.Chest), fwd), .6f, "torso leans forward");
+        Apply("Hands up");
+        Assert.Greater(Vector3.Dot(Dir(map, Body.RightUpperArm, Body.RightForearm), up), .9f, "arms raised");
+        Apply("Rest");
+        for (int i = 0; i < HumanoidMap.BodyCount; i++) Assert.Less(Quaternion.Angle(map.Bones[i].localRotation, rest.Local[i]), .1f);
+    }
+
+    [Test] public void LyingIsReportedAsPlacement() {
+        a = ProceduralRig.Create(hair: false);
+        var map = HumanoidMap.Build(a);
+        PoseLibrary.Compute(RestPose.Capture(a.transform, map), "Lie down", out var place);
+        Assert.AreEqual(PoseLibrary.Placement.Lie, place);
+    }
+
     [Test] public void MeshKindComesFromConverterPrefix() {
         a = new GameObject("x"); var r = new GameObject("cloth:Shirt").AddComponent<MeshRenderer>(); r.transform.SetParent(a.transform);
         Assert.AreEqual("cloth", CharacterCustomizer.Kind(r));

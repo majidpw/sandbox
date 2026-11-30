@@ -12,7 +12,7 @@ namespace QuestSandbox {
 // names, so Touch, Touch Plus and Touch Pro layouts all resolve.
 public static class XRInput {
     sealed class Hand {
-        public InputAction position, rotation, aimPosition, aimRotation, trigger, grip, stick, menu, tracked;
+        public InputAction position, rotation, aimPosition, aimRotation, trigger, grip, stick, menu, primary, tracked;
         public Hand(string side) {
             string c = "<XRController>{" + side + "}/";
             position = Make("Vector3", c + "devicePosition");
@@ -24,6 +24,7 @@ public static class XRInput {
             stick = Make("Vector2", c + "{Primary2DAxis}", c + "thumbstick");
             menu = Make("Button", c + "{MenuButton}", c + "menu", c + "menuButton");
             tracked = Make("Button", c + "isTracked");
+            primary = Make("Button", c + "{PrimaryButton}", c + "primaryButton");
         }
         static InputAction Make(string type, params string[] bindings) {
             var a = new InputAction(type: InputActionType.PassThrough, expectedControlType: type);
@@ -82,6 +83,13 @@ public static class XRInput {
         var h = Get(isLeft);
         if (Bound(h.menu)) return h.menu.ReadValue<float>() > .5f;
         return Legacy(isLeft).TryGetFeatureValue(UnityEngine.XR.CommonUsages.menuButton, out bool v) && v;
+    }
+
+    // X (left) / A (right).
+    public static bool Primary(bool isLeft) {
+        var h = Get(isLeft);
+        if (Bound(h.primary)) return h.primary.ReadValue<float>() > .5f;
+        return Legacy(isLeft).TryGetFeatureValue(UnityEngine.XR.CommonUsages.primaryButton, out bool v) && v;
     }
 
     // Short device summary for the on-headset status line.

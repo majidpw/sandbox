@@ -13,6 +13,7 @@ public sealed class Grabbable : MonoBehaviour {
     public Quaternion gripRotation = Quaternion.identity; // local rotation aligned with the hand
     public bool useGrip = true;
     public bool stayWhereReleased = true;
+    public bool alwaysStay;                            // pose handles: stay even when props are set to fall
     public string displayName = "Prop";
     public bool Held { get; private set; }
     Rigidbody body;
@@ -38,7 +39,7 @@ public sealed class Grabbable : MonoBehaviour {
     // Returns true when the object froze in place (so the caller must not apply throw velocity).
     public bool OnReleased() {
         Held = false;
-        if (!(stayWhereReleased && SandboxSettings.PropsStay)) return false;
+        if (!(alwaysStay || (stayWhereReleased && SandboxSettings.PropsStay))) return false;
         Body.linearVelocity = Vector3.zero; Body.angularVelocity = Vector3.zero;
         Body.isKinematic = true;
         return true;
