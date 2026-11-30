@@ -11,7 +11,7 @@ public sealed class MoveHandle : MonoBehaviour {
         var go = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
         go.name = "Move handle";
         go.transform.localScale = new Vector3(.32f, .006f, .32f);
-        var r = go.GetComponent<Renderer>(); r.material.color = new Color(.3f, .8f, 1f, 1f);
+        Visuals.Paint(go, new Color(.3f, .8f, 1f, 1f), false);
         var rb = go.AddComponent<Rigidbody>(); rb.isKinematic = true; rb.useGravity = false;
         var g = go.AddComponent<Grabbable>(); g.useGrip = false; g.stayWhereReleased = true; g.displayName = "Move handle";
         var h = go.AddComponent<MoveHandle>(); h.target = character; h.grab = g; h.floor = floorY;

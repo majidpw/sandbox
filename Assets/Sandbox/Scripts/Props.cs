@@ -6,12 +6,9 @@ namespace QuestSandbox {
 // All props are Grabbable: they snap into the hand at their grip and stay where released.
 public static class PropFactory {
     public static readonly string[] Kinds = { "Flashlight", "Stick", "Prop gun", "Rope", "Ball" };
-    static Material lit;
 
     static Material Mat(Color c) {
-        if (!lit) lit = new Material(Shader.Find("Standard"));
-        var m = new Material(lit) { color = c };
-        return m;
+        return Visuals.Lit(c);  // glTF shader: always in the build (Standard is not)
     }
 
     static GameObject Part(PrimitiveType type, Transform parent, Vector3 pos, Vector3 scale, Color color, Quaternion? rot = null) {

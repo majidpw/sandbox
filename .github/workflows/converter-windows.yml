@@ -61,7 +61,7 @@ jobs:
         run: |
           # --add-data is resolved relative to --specpath, so pass absolute source paths.
           python ..\Tools\package_vam_plugin.py ..\build | Out-Null      # bundled so automatic mode can install it
-          $d3 = (Resolve-Path '..\build\QuestSandbox.QuestExport.1.var').Path + ';.'
+          $d3 = (Resolve-Path '..\build\QuestSandbox.QuestExport.2.var').Path + ';.'
           $d1 = (Resolve-Path 'blender_export.py').Path + ';.'
           $d2 = (Resolve-Path 'blender_weights.py').Path + ';.'
           $common = @('--noconfirm', '--clean', '--onefile', '--add-data', $d1, '--add-data', $d2, '--add-data', $d3, '--distpath', '..\dist', '--workpath', '..\build\pyi', '--specpath', '..\build\pyi')
@@ -112,7 +112,7 @@ jobs:
           Copy-Item dist\ModelTransfer.exe, dist\ModelTransferCLI.exe out\ModelTransfer\
           Copy-Item Tools\push-model.ps1 out\ModelTransfer\
           Copy-Item docs\INSTALL.md out\ModelTransfer\
-          Copy-Item dist\QuestSandbox.QuestExport.1.var, VaMPlugin\Custom\Scripts\QuestSandbox\QuestExport.cs, docs\QSX_FORMAT.md out\plugin\
+          Copy-Item dist\QuestSandbox.QuestExport.2.var, VaMPlugin\Custom\Scripts\QuestSandbox\QuestExport.cs, docs\QSX_FORMAT.md out\plugin\
           Copy-Item sample\out\* out\sample\
           Copy-Item sample\SampleCharacter.qsx.json out\sample\
           Copy-Item sample\SampleVaM\AddonPackages\QuestSandbox.SampleCharacter.1.var out\sample\

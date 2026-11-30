@@ -58,7 +58,7 @@ public sealed class HandContacts : MonoBehaviour {
         float r = segment >= 0 ? PhalanxRadius : joint == 0 ? PalmRadius : TipRadius;
         go.transform.localScale = segment >= 0 ? new Vector3(r * 2, .02f, r * 2) : Vector3.one * r * 2;
         var c = go.GetComponent<Collider>(); c.enabled = false;
-        var rend = go.GetComponent<Renderer>(); rend.material.color = color; rend.enabled = false;
+        var rend = go.GetComponent<Renderer>(); rend.sharedMaterial = Visuals.Lit(color); rend.enabled = false;
         var b = go.AddComponent<Rigidbody>(); b.isKinematic = true; b.useGravity = false; b.interpolation = RigidbodyInterpolation.None;
         b.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
         proxyBodies.Add(b); proxyColliders.Add(c); proxyRenderers.Add(rend); proxySegment.Add(segment); proxyJoint.Add(joint);

@@ -1,0 +1,76 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace QuestSandbox {
+// Materials and text helpers for objects created at runtime.
+// Runtime-created primitives would use the Built-in "Standard" shader, which is NOT in the player
+// build because no scene material references it (it rendered magenta on device). The glTF shaders
+// are always included (QuestSetup), so all app visuals use them: lit = glTF/PbrMetallicRoughness,
+// flat = glTF/Unlit. Materials are cached per colour.
+public static class Visuals {
+    static readonly int BaseColor = Shader.PropertyToID("baseColorFactor");
+    static readonly int Metallic = Shader.PropertyToID("metallicFactor");
+    static readonly int Roughness = Shader.PropertyToID("roughnessFactor");
+    static readonly Dictionary<(Color, bool), Material> cache = new Dictionary<(Color, bool), Material>();
+    static Shader lit, unlit;
+
+    public static Material Lit(Color c) => Get(c, true);
+    public static Material Unlit(Color c) => Get(c, false);
+
+    static Material Get(Color c, bool isLit) {
+        if (cache.TryGetValue((c, isLit), out var m) && m) return m;
+        if (!lit) lit = Shader.Find("glTF/PbrMetallicRoughness");
+        if (!unlit) unlit = Shader.Find("glTF/Unlit");
+        var shader = isLit ? lit : unlit;
+        if (!shader) shader = isLit ? unlit : lit;        // either one is better than the error shader
+        m = shader ? new Material(shader) : new Material(Shader.Find("Hidden/InternalErrorShader"));
+        m.name = (isLit ? "Lit " : "Unlit ") + ColorUtility.ToHtmlStringRGB(c);
+        if (m.HasProperty(BaseColor)) m.SetColor(BaseColor, c); else m.color = c;
+        if (m.HasProperty(Metallic)) m.SetFloat(Metallic, 0f);
+        if (m.HasProperty(Roughness)) m.SetFloat(Roughness, .6f);
+        m.enableInstancing = true;
+        cache[(c, isLit)] = m;
+        return m;
+    }
+
+    public static void Paint(GameObject go, Color c, bool isLit = true) {
+        var r = go.GetComponent<Renderer>(); if (r) r.sharedMaterial = isLit ? Lit(c) : Unlit(c);
+    }
+
+    // Inserts line breaks so TextMesh (which never wraps) stays within maxChars per line.
+    public static string Wrap(string text, int maxChars) {
+        if (string.IsNullOrEmpty(text)) return text;
+        var sb = new System.Text.StringBuilder();
+        foreach (var line in text.Split('\n')) {
+            int col = 0;
+            foreach (var word in line.Split(' ')) {
+                if (col > 0 && col + word.Length + 1 > maxChars) { sb.Append('\n'); col = 0; }
+                else if (col > 0) { sb.Append(' '); col++; }
+                sb.Append(word); col += word.Length;
+            }
+            sb.Append('\n');
+        }
+        return sb.ToString().TrimEnd('\n');
+    }
+}
+
+// Scales a TextMesh down (never up) so its rendered bounds fit a box: keeps button labels inside
+// their buttons and the status text inside the panel, independent of font metrics.
+[RequireComponent(typeof(TextMesh))]
+public sealed class LabelFit : MonoBehaviour {
+    public float maxWidth = .33f, maxHeight = .07f;
+    Vector3 baseScale; string lastText; MeshRenderer r; TextMesh t;
+    void Awake() { baseScale = transform.localScale; r = GetComponent<MeshRenderer>(); t = GetComponent<TextMesh>(); }
+    void LateUpdate() {
+        if (t.text == lastText) return;
+        transform.localScale = baseScale;
+        var size = r.bounds.size;
+        if (size.x <= 1e-5f) return;                       // mesh not generated yet; retry next frame
+        lastText = t.text;
+        var parentScale = transform.parent ? transform.parent.lossyScale.x : 1f;
+        float w = size.x / parentScale, h = size.y / parentScale;
+        float k = Mathf.Min(1f, maxWidth / Mathf.Max(w, 1e-5f), maxHeight / Mathf.Max(h, 1e-5f));
+        transform.localScale = baseScale * k;
+    }
+}
+}

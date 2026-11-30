@@ -1,6 +1,6 @@
 """Fully automatic VaM export: the converter drives the user's own VaM installation in the background.
 
-1. Installs QuestSandbox.QuestExport.1.var into AddonPackages (bundled with ModelConverter).
+1. Installs QuestSandbox.QuestExport.2.var into AddonPackages (bundled with ModelConverter).
 2. Makes the QuestExport plugin auto-load as a session plugin (user-default session plugin preset;
    an existing user file is never overwritten).
 3. Writes Saves/QuestExport/auto/request.json, starts VaM in desktop mode minimised, and waits for the
@@ -11,8 +11,8 @@ Nothing is sent anywhere; VaM only loads packages already in the user's AddonPac
 import json, os, pathlib, shutil, subprocess, sys, time, uuid, zipfile
 
 HERE = pathlib.Path(getattr(sys, '_MEIPASS', pathlib.Path(__file__).resolve().parent.parent))
-PLUGIN_VAR = 'QuestSandbox.QuestExport.1.var'
-PLUGIN_URL = 'QuestSandbox.QuestExport.1:/Custom/Scripts/QuestSandbox/QuestExport.cs'
+PLUGIN_VAR = 'QuestSandbox.QuestExport.2.var'
+PLUGIN_URL = 'QuestSandbox.QuestExport.2:/Custom/Scripts/QuestSandbox/QuestExport.cs'
 AUTO_DIR = pathlib.Path('Saves') / 'QuestExport' / 'auto'
 # Session plugin "user defaults" preset files that VaM 1.2x loads on start-up (both known locations).
 SESSION_DEFAULTS = [pathlib.Path('Custom') / 'PluginPresets' / 'Plugins_UserDefaults.vap',
@@ -51,6 +51,10 @@ def install(root, log=print):
     root = pathlib.Path(root)
     (root / 'AddonPackages').mkdir(exist_ok=True)
     target = root / 'AddonPackages' / PLUGIN_VAR
+    for old in (root / 'AddonPackages').glob('QuestSandbox.QuestExport.*.var'):
+        if old.name != PLUGIN_VAR:      # older plugin builds (e.g. .1 failed to compile on VaM 1.22)
+            try: old.unlink(); log(f'Removed outdated {old.name}')
+            except OSError as e: log(f'Could not remove outdated {old.name}: {e}')
     src = bundled_plugin()
     if not target.is_file() or target.read_bytes() != src.read_bytes():
         shutil.copyfile(src, target); log(f'Installed {PLUGIN_VAR} into AddonPackages')
@@ -58,7 +62,12 @@ def install(root, log=print):
     for rel in SESSION_DEFAULTS:
         f = root / rel
         if f.is_file():
-            if PLUGIN_URL not in f.read_text(errors='replace'):
+            text = f.read_text(errors='replace')
+            if PLUGIN_URL not in text and 'QuestSandbox.QuestExport.' in text:
+                import re
+                f.write_text(re.sub(r'QuestSandbox\.QuestExport\.\d+:', PLUGIN_URL.split(':')[0] + ':', text)); log(f'Updated {rel} to {PLUGIN_VAR}')
+                text = f.read_text(errors='replace')
+            if PLUGIN_URL not in text:
                 log(f'Note: {rel} exists and does not include QuestExport; add it once in VaM (Session Plugin Presets).')
             continue
         f.parent.mkdir(parents=True, exist_ok=True)
@@ -127,7 +136,7 @@ def export_with_vam(var_path, vam_root, preset=None, with_base=True, max_texture
             if proc.poll() is not None and not done.exists():
                 raise AutoExportError('VaM closed before exporting.' + ('' if alive_seen else ' The QuestExport session plugin never started: in VaM open Session Plugin Presets, add QuestExport.cs, and press "Set current as user defaults" once.'))
             if not alive_seen and time.time() - t0 > 180:
-                raise AutoExportError('VaM started but the QuestExport worker did not. One-time fix: in VaM open Session Plugin Presets, add QuestSandbox.QuestExport.1 > QuestExport.cs, press "Set current as user defaults", then retry.')
+                raise AutoExportError('VaM started but the QuestExport worker did not. One-time fix: in VaM open Session Plugin Presets, add QuestSandbox.QuestExport.2 > QuestExport.cs, press "Set current as user defaults", then retry.')
             time.sleep(1)
         raise AutoExportError(f'Timed out after {timeout} s waiting for VaM to export.')
     finally:

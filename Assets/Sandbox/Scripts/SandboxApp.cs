@@ -50,7 +50,7 @@ public sealed class SandboxApp:MonoBehaviour {
         if(status){
             string handState=$"L:{HandState(hands[0])} R:{HandState(hands[1])}";
             string physics=mode switch{PhysicsMode.Static=>"OFF",PhysicsMode.PoseSprings=>"POSE",PhysicsMode.ActiveRagdoll=>"ACTIVE",_=>"RAGDOLL"};
-            status.text=$"{(passthrough?"MR":"Opaque")} | Physics {physics} | {1f/Mathf.Max(.001f,avgFrame):F0} fps (min {1f/Mathf.Max(.001f,worstFrame):F0}) | {perf.Status()} | {handState}\n{(files.Length>0?Path.GetFileName(files[index]):"No GLB in Models folder")} | page: {page}\n{(room.Touching?"Touch the floor…":message)}";
+            status.text=Visuals.Wrap($"{(passthrough?"MR":"Opaque")} | Physics {physics} | {1f/Mathf.Max(.001f,avgFrame):F0} fps (min {1f/Mathf.Max(.001f,worstFrame):F0}) | {perf.Status()} | {handState}\n{(files.Length>0?Path.GetFileName(files[index]):"No GLB in Models folder")} | page: {page}\n{(room.Touching?"Touch the floor…":message)}",64);
         }
     }
     // Controller sticks: left = move forward/back (and sideways) relative to where you look,
@@ -88,7 +88,8 @@ public sealed class SandboxApp:MonoBehaviour {
 
     void CreatePanel(){
         panel=new GameObject("Control panel");panel.transform.position=new Vector3(0,1.35f,.8f);panel.transform.rotation=Quaternion.identity;
-        status=Label(panel.transform,"",new Vector3(0,.27f,-.03f),.022f,TextAnchor.MiddleCenter);status.color=Color.white;
+        status=Label(panel.transform,"",new Vector3(0,.25f,-.03f),.005f,TextAnchor.MiddleCenter);status.color=Color.white;var sf=status.gameObject.AddComponent<LabelFit>();sf.maxWidth=.8f;sf.maxHeight=.2f;
+        var back=GameObject.CreatePrimitive(PrimitiveType.Cube);back.name="Status background";Destroy(back.GetComponent<Collider>());back.transform.SetParent(panel.transform,false);back.transform.localPosition=new Vector3(0,.25f,.005f);back.transform.localScale=new Vector3(.82f,.21f,.01f);Visuals.Paint(back,new Color(.05f,.07f,.09f),false);
         switch(page){
         case Page.Character:
             MakeButton("Face me",-.21f,.08f,()=>Direct(c=>c.Turn(0)));MakeButton("Face away",.21f,.08f,()=>Direct(c=>c.Turn(180)));
@@ -267,7 +268,7 @@ public sealed class SandboxApp:MonoBehaviour {
 
     void RecenterPanel(){if(!panel||!cam)return;var p=Ahead(.8f);p.y=cam.transform.position.y-.22f;panel.transform.position=p;var direction=p-cam.transform.position;direction.y=0;if(direction.sqrMagnitude>.001f)panel.transform.rotation=Quaternion.LookRotation(direction);}
     TextMesh Label(Transform parent,string words,Vector3 position,float size,TextAnchor anchor){var go=new GameObject("Label");go.transform.SetParent(parent,false);go.transform.localPosition=position;var t=go.AddComponent<TextMesh>();if(!font)font=Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");if(font){t.font=font;go.GetComponent<MeshRenderer>().sharedMaterial=font.material;}t.text=words;t.anchor=anchor;t.alignment=TextAlignment.Center;t.characterSize=size;t.fontSize=48;t.color=Color.white;return t;}
-    void MakeButton(string caption,float x,float y,System.Action action){var go=GameObject.CreatePrimitive(PrimitiveType.Cube);go.name=caption;go.transform.SetParent(panel.transform,false);go.transform.localPosition=new Vector3(x,y,0);go.transform.localScale=new Vector3(.37f,.09f,.035f);go.GetComponent<Renderer>().material.color=new Color(.1f,.3f,.42f);go.GetComponent<Collider>().isTrigger=true;go.AddComponent<WorldButton>().action=action;Label(panel.transform,caption,new Vector3(x,y,-.025f),.03f,TextAnchor.MiddleCenter);}
+    void MakeButton(string caption,float x,float y,System.Action action){var go=GameObject.CreatePrimitive(PrimitiveType.Cube);go.name=caption;go.transform.SetParent(panel.transform,false);go.transform.localPosition=new Vector3(x,y,0);go.transform.localScale=new Vector3(.37f,.09f,.035f);Visuals.Paint(go,new Color(.1f,.3f,.42f),false);go.GetComponent<Collider>().isTrigger=true;go.AddComponent<WorldButton>().action=action;var l=Label(panel.transform,caption,new Vector3(x,y,-.025f),.006f,TextAnchor.MiddleCenter);var fit=l.gameObject.AddComponent<LabelFit>();fit.maxWidth=.34f;fit.maxHeight=.06f;}
     async void LoadSelected(){
         if(models.Busy||files.Length==0)return;message="Importing...";
         Vector3 p=room.ClampInside(Ahead(1.5f));var forward=cam.transform.position-p;forward.y=0;
@@ -275,9 +276,9 @@ public sealed class SandboxApp:MonoBehaviour {
         AfterLoad();
     }
     void SpawnDemo(){if(demo){demo.SetActive(false);Destroy(demo);}demo=new GameObject("Physics test objects");var p=Ahead(1.2f);p.y=room.FloorY+.85f;
-        for(int i=0;i<3;i++){var o=GameObject.CreatePrimitive(i==1?PrimitiveType.Sphere:PrimitiveType.Cube);o.transform.SetParent(demo.transform);o.transform.position=p+new Vector3((i-1)*.22f,i*.09f,0);o.transform.localScale=Vector3.one*.12f;o.GetComponent<Renderer>().material.color=new Color(.3f+i*.2f,.7f-i*.15f,.9f);var r=o.AddComponent<Rigidbody>();r.mass=.25f;r.maxDepenetrationVelocity=2f;r.collisionDetectionMode=CollisionDetectionMode.ContinuousDynamic;}
+        for(int i=0;i<3;i++){var o=GameObject.CreatePrimitive(i==1?PrimitiveType.Sphere:PrimitiveType.Cube);o.transform.SetParent(demo.transform);o.transform.position=p+new Vector3((i-1)*.22f,i*.09f,0);o.transform.localScale=Vector3.one*.12f;Visuals.Paint(o,new Color(.3f+i*.2f,.7f-i*.15f,.9f));var r=o.AddComponent<Rigidbody>();r.mass=.25f;r.maxDepenetrationVelocity=2f;r.collisionDetectionMode=CollisionDetectionMode.ContinuousDynamic;}
         // Fixed virtual table; touch and grab the props without a real furniture assumption.
-        var table=GameObject.CreatePrimitive(PrimitiveType.Cube);table.transform.SetParent(demo.transform);table.transform.position=p-Vector3.up*.17f;table.transform.localScale=new Vector3(.8f,.06f,.45f);table.GetComponent<Renderer>().material.color=new Color(.16f,.2f,.23f);
+        var table=GameObject.CreatePrimitive(PrimitiveType.Cube);table.transform.SetParent(demo.transform);table.transform.position=p-Vector3.up*.17f;table.transform.localScale=new Vector3(.8f,.06f,.45f);Visuals.Paint(table,new Color(.16f,.2f,.23f));
     }
 }
 }
