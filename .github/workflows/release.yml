@@ -4,7 +4,8 @@ name: Publish release
 
 on:
   push:
-    tags: ['v*']        # git tag v0.7.0 && git push origin v0.7.0 -> newest ModelConverter, ModelTransfer and APK
+    branches: ['**']
+    paths: ['release.txt']   # commit release.txt: line 1 = tag (v0.7.0), optional line "run <build run id>"
   release:
     types: [published]  # or publish a release (tag v...) on GitHub: the files are attached to it
   workflow_dispatch:
@@ -49,6 +50,12 @@ jobs:
         run: |
           set -euo pipefail
           sha=${GITHUB_SHA}
+          if [ "${GITHUB_REF_TYPE}" = "branch" ] && [ -z "${{ inputs.tag }}" ]; then   # release.txt push
+            TAG=$(gh api "repos/$REPO/contents/release.txt?ref=$sha" --jq .content | base64 -d | head -1 | tr -d '[:space:]')
+            [[ "$TAG" =~ ^v[0-9A-Za-z._-]+$ ]] || { echo "::error::release.txt must start with a tag like v0.7.0"; exit 1; }
+            TITLE="Quest Sandbox $TAG"
+            RUN_ID=$(gh api "repos/$REPO/contents/release.txt?ref=$sha" --jq .content | base64 -d | sed -n 's/^run[[:space:]]\+\([0-9]\+\).*/\1/p' | head -1)
+          fi
           mkdir -p art out
           for name in $NAMES; do
             run="$RUN_ID"
