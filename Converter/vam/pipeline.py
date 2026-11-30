@@ -529,7 +529,16 @@ def _convert(path, out, opts, log, report):
         if keep is not None and m.kind not in keep:
             continue
         normals = m.normals if m.normals is not None and len(m.normals) == len(m.vertices) else wt.vertex_normals(m.vertices, np.concatenate([tri for _, tri in m.submeshes]))
-        wmeshes.append(gltf_io.WMesh(f"{prefix.get(m.kind, 'body')}:{m.name}", m.vertices, normals, m.uv, [(mi, tri) for mi, tri in m.submeshes], m.joints, m.weights, m.morph_targets if m is body else []))
+        # VaM can export several meshes with the same object name; GLB names must be unique so the
+        # APK and the round-trip validation below address each mesh separately.
+        mesh_name = f"{prefix.get(m.kind, 'body')}:{m.name}"
+        used = {w.name for w in wmeshes}
+        if mesh_name in used:
+            n = 2
+            while f'{mesh_name}#{n}' in used:
+                n += 1
+            mesh_name = f'{mesh_name}#{n}'
+        wmeshes.append(gltf_io.WMesh(mesh_name, m.vertices, normals, m.uv, [(mi, tri) for mi, tri in m.submeshes], m.joints, m.weights, m.morph_targets if m is body else []))
     if not wmeshes:
         raise ConversionError(f'Nothing to export for "{opts.export}": the character export contains no {"clothing" if opts.export == "outfit" else "hair"} meshes.')
     report['export'] = {'full': 'full character', 'outfit': 'outfit only (bind to the same character in the APK: Appearance > Next outfit)',
@@ -551,7 +560,11 @@ def _convert(path, out, opts, log, report):
     for wm in wmeshes:
         for name, pos, tri, uv, j, w, mat in decoded:
             if name == wm.name:
-                errs.append(float(np.abs(pos - wm.positions).max()))
+                if pos.shape != np.shape(wm.positions):
+                    report['warnings'].append(f'{wm.name}: vertex count changed in the GLB ({len(wm.positions)} -> {len(pos)}).')
+                    errs.append(float('inf'))
+                else:
+                    errs.append(float(np.abs(pos - wm.positions).max()))
                 break
     weight_ok = all((w is None) or np.allclose(np.asarray(w, np.float64).sum(1), 1, atol=1e-3) for _, _, _, _, _, w, _ in decoded)
     secondary = sum(1 for b in ch.bones if any(k in norm(b.name) for k in SECONDARY_KEYWORDS))

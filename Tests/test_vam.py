@@ -192,6 +192,22 @@ class PipelineTest(unittest.TestCase):
         r = pipeline.convert(p, self.dir / 'out' / 'flipped.glb', pipeline.Options(weights='envelope', previews=False))
         self.assertEqual(r['status'], 'ok'); self.assertTrue(any('winding was inverted' in w for w in r['warnings']))
 
+    def test_duplicate_mesh_names(self):
+        # Real yen export: two meshes named like the body (24759 and 1712 vertices) broke validation.
+        from copy import deepcopy
+        ch = qsx.load(self.qsx)
+        extra = deepcopy(ch.body); keep = 50
+        extra.vertices = extra.vertices[:keep]; extra.uv = extra.uv[:keep]
+        extra.normals = None if extra.normals is None else extra.normals[:keep]
+        extra.submeshes = [(extra.submeshes[0][0], np.array([[0, 1, 2]]))]
+        extra.base_neutral = extra.base_morphed = extra.uv_neutral = None; extra.morph_targets = []
+        extra.kind = 'body'; extra.name = ch.body.name   # same GLB name 'body:<name>'
+        ch.meshes.append(extra)
+        p = self.dir / 'dupe.qsx.json'; p.write_bytes(qsx.dump(ch))
+        r = pipeline.convert(p, self.dir / 'out' / 'dupe.glb', pipeline.Options(weights='envelope', previews=False))
+        self.assertEqual(r['status'], 'ok', r.get('error'))
+        self.assertEqual(r['validation']['max_position_roundtrip_error_m'] < 1e-4, True)
+
     def test_unity_alias_parity(self):
         cs = (ROOT / 'Assets/Sandbox/Scripts/HumanoidMap.cs').read_text()
         block = cs[cs.index('static readonly string[][] Aliases'):cs.index('public static readonly int[] Parent')]
