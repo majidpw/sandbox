@@ -9,7 +9,7 @@
 - Every file is checked (name pattern, size, valid zip with meta.json) and written atomically into
   <VaM>/AddonPackages/QuestSandboxDownloads/. Dependencies of dependencies are resolved recursively.
 """
-import json, os, pathlib, re, socket, ssl, tempfile, time, urllib.error, urllib.request, zipfile
+import http.client, json, os, pathlib, re, socket, ssl, tempfile, time, urllib.error, urllib.request, zipfile
 
 from .vamfs import VAR_RE, REF_RE
 
@@ -72,7 +72,7 @@ class HubClient:
         if self.proxy:
             handlers.append(urllib.request.ProxyHandler({'http': self.proxy, 'https': self.proxy}))
         self.opener = urllib.request.build_opener(*handlers)
-        self.attempts = 4; self.backoff = 2.0
+        self.attempts = 4; self.backoff = 2.0; self.download_attempts = 6
 
     def _request(self, url, data=None, headers=None):
         h = {'User-Agent': self.ua}
@@ -132,23 +132,29 @@ class HubClient:
         if expected and expected > MAX_PACKAGE_BYTES:
             raise HubError(f'{name} is larger than 4 GB')
         folder = pathlib.Path(folder); folder.mkdir(parents=True, exist_ok=True)
+        clean_partials(folder)
         fd, tmp = tempfile.mkstemp(suffix='.part', dir=folder)
+        os.close(fd)   # reopened per attempt; never left open, so Windows can delete it on failure
         try:
-            with self._request(url) as resp, os.fdopen(fd, 'wb') as out:
-                ctype = resp.headers.get('Content-Type', '')
-                if 'text/html' in ctype:
-                    raise HubError(f'{name}: the Hub returned a web page instead of the package (login or consent required).')
-                got = 0
-                while True:
-                    chunk = resp.read(1 << 20)
-                    if not chunk:
+            got = 0; attempt = 0; last_error = None
+            while True:
+                try:
+                    got = self._fetch(url, tmp, got, expected, name, progress)
+                except HubError:
+                    raise
+                except (OSError, urllib.error.URLError, http.client.HTTPException) as e:   # dropped mid-transfer
+                    last_error = e
+                else:
+                    if expected is None or got == expected:
                         break
-                    got += len(chunk)
-                    if got > MAX_PACKAGE_BYTES:
-                        raise HubError(f'{name}: download exceeds 4 GB')
-                    out.write(chunk)
-                    if progress:
-                        progress(name, got, expected)
+                    last_error = f'connection closed at {got} of {expected} bytes'
+                attempt += 1
+                if attempt >= self.download_attempts:
+                    raise HubError(f'{name}: download incomplete after {attempt} attempts ({last_error}); '
+                                   f'got {got} of {expected or "?"} bytes. The connection or proxy keeps dropping large transfers.')
+                if progress:
+                    progress(f'{name} (resuming, attempt {attempt + 1})', got, expected)
+                time.sleep(min(30, self.backoff * (2 ** attempt)))
             if expected and got != expected:
                 raise HubError(f'{name}: size mismatch (expected {expected}, got {got})')
             with zipfile.ZipFile(tmp) as z:
@@ -157,10 +163,49 @@ class HubClient:
             final = folder / name
             os.replace(tmp, final)
             return final
-        except Exception:
-            if os.path.exists(tmp):
-                os.remove(tmp)
-            raise
+        finally:
+            try:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+            except OSError:
+                pass   # removed by clean_partials on the next download
+
+    def _fetch(self, url, tmp, offset, expected, name, progress):
+        """One transfer attempt, resuming at offset with an HTTP Range request when possible.
+        Returns the number of bytes now in tmp."""
+        headers = {'Range': f'bytes={offset}-'} if offset else None
+        with self._request(url, headers=headers) as resp:
+            ctype = resp.headers.get('Content-Type', '')
+            if 'text/html' in ctype:
+                raise HubError(f'{name}: the Hub returned a web page instead of the package (login or consent required).')
+            status = getattr(resp, 'status', 200)
+            if offset and status != 206:
+                offset = 0            # server ignored the range: start over
+            got = offset
+            with open(tmp, 'r+b' if offset else 'wb') as out:
+                out.seek(offset); out.truncate()
+                while True:
+                    chunk = resp.read(1 << 20)
+                    if not chunk:
+                        break
+                    got += len(chunk)
+                    if got > MAX_PACKAGE_BYTES or (expected and got > expected):
+                        raise HubError(f'{name}: download larger than announced ({got} bytes)')
+                    out.write(chunk)
+                    if progress:
+                        progress(name, got, expected)
+        return got
+
+
+def clean_partials(folder, min_age_s=120):
+    """Removes leftover tmp*.part files of earlier failed downloads (older than min_age_s)."""
+    now = time.time()
+    for f in pathlib.Path(folder).glob('tmp*.part'):
+        try:
+            if now - f.stat().st_mtime > min_age_s:
+                f.unlink()
+        except OSError:
+            pass
 
 
 def package_dependencies(var_path):
