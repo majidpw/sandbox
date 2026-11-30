@@ -33,9 +33,10 @@ def parse_dependency(ref):
     return m.group('c'), m.group('p'), m.group('v').lower()
 
 
-# Default proxy for Hub requests (the owner's own server). Users can clear or change it in the GUI
-# Proxy field or with vam-auto --proxy ''.
-DEFAULT_PROXY = 'http://proxy.example:8080'
+# Default proxy for Hub requests: none, unless the QS_HUB_PROXY environment variable is set on this PC
+# (e.g. setx QS_HUB_PROXY http://host:port). Users can also type one in the GUI Proxy field (remembered)
+# or pass vam-auto --proxy.
+DEFAULT_PROXY = os.environ.get('QS_HUB_PROXY', '').strip()
 
 
 def normalize_proxy(proxy):
