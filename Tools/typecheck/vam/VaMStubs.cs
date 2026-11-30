@@ -35,3 +35,4 @@ public class MVRScript : MonoBehaviour {
   public UIDynamic CreateToggle(JSONStorableBool s, bool rightSide = false) { return null; } }
 public class DAZBone : MonoBehaviour { }
 public class DAZMesh : MonoBehaviour { public Material[] materials; public Mesh baseMesh, uvMappedMesh, morphedUVMappedMesh; }  // confirmed by VaM 1.22 compiler output (no morphedBaseMesh)
+public class DAZSkinV2 : MonoBehaviour { public DAZMesh dazMesh; public Material[] GPUmaterials; }  // NOT yet confirmed on VaM 1.22

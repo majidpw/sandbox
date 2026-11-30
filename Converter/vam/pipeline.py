@@ -514,6 +514,9 @@ def _convert(path, out, opts, log, report):
         entry['alpha_mode'] = wm.alpha_mode
         wmats.append(wm); tex_report.append(entry)
     report['materials'] = tex_report
+    if not tex_report:
+        report['warnings'].append('The export contains no materials or textures, so the model is untextured. Re-export with '
+                                  'QuestExport 1.1 or newer (reads the skin materials VaM renders with).')
     report['unsupported'].append('VaM skin shader features (subsurface scattering, specular/gloss maps, detail maps) are approximated with glTF metallic-roughness.')
 
     # ---- write

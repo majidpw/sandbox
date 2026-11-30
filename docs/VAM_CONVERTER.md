@@ -19,7 +19,7 @@ Extracting files from a package is not a character conversion. For the original 
 ## 1. Install
 
 1. Download the artifacts **ModelConverter**, **VaM-Export-Plugin** and **ModelTransfer** from the GitHub Actions run.
-2. Copy `QuestSandbox.QuestExport.2.var` into `VaM\AddonPackages\`. Alternatively, copy `QuestExport.cs` to `VaM\Custom\Scripts\QuestSandbox\`.
+2. Copy `QuestSandbox.QuestExport.3.var` into `VaM\AddonPackages\`. Alternatively, copy `QuestExport.cs` to `VaM\Custom\Scripts\QuestSandbox\`.
 3. Optional but recommended: install **Blender 4.x or newer**. It generates better skin weights (bone-heat); without it the converter uses bone-envelope weights.
 4. Run `ModelConverter.exe`. numpy, Pillow and drag-and-drop support are bundled.
 

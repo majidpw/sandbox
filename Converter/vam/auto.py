@@ -1,6 +1,6 @@
 """Fully automatic VaM export: the converter drives the user's own VaM installation in the background.
 
-1. Installs QuestSandbox.QuestExport.2.var into AddonPackages (bundled with ModelConverter).
+1. Installs QuestSandbox.QuestExport.3.var into AddonPackages (bundled with ModelConverter).
 2. Makes the QuestExport plugin auto-load as a session plugin (user-default session plugin preset;
    an existing user file is never overwritten).
 3. Writes Saves/QuestExport/auto/request.json, starts VaM in desktop mode minimised, and waits for the
@@ -11,8 +11,8 @@ Nothing is sent anywhere; VaM only loads packages already in the user's AddonPac
 import json, os, pathlib, shutil, subprocess, sys, time, uuid, zipfile
 
 HERE = pathlib.Path(getattr(sys, '_MEIPASS', pathlib.Path(__file__).resolve().parent.parent))
-PLUGIN_VAR = 'QuestSandbox.QuestExport.2.var'
-PLUGIN_URL = 'QuestSandbox.QuestExport.2:/Custom/Scripts/QuestSandbox/QuestExport.cs'
+PLUGIN_VAR = 'QuestSandbox.QuestExport.3.var'
+PLUGIN_URL = 'QuestSandbox.QuestExport.3:/Custom/Scripts/QuestSandbox/QuestExport.cs'
 AUTO_DIR = pathlib.Path('Saves') / 'QuestExport' / 'auto'
 # Session plugin "user defaults" preset files that VaM 1.2x loads on start-up (both known locations).
 SESSION_DEFAULTS = [pathlib.Path('Custom') / 'PluginPresets' / 'Plugins_UserDefaults.vap',
@@ -136,7 +136,7 @@ def export_with_vam(var_path, vam_root, preset=None, with_base=True, max_texture
             if proc.poll() is not None and not done.exists():
                 raise AutoExportError('VaM closed before exporting.' + ('' if alive_seen else ' The QuestExport session plugin never started: in VaM open Session Plugin Presets, add QuestExport.cs, and press "Set current as user defaults" once.'))
             if not alive_seen and time.time() - t0 > 180:
-                raise AutoExportError('VaM started but the QuestExport worker did not. One-time fix: in VaM open Session Plugin Presets, add QuestSandbox.QuestExport.2 > QuestExport.cs, press "Set current as user defaults", then retry.')
+                raise AutoExportError('VaM started but the QuestExport worker did not. One-time fix: in VaM open Session Plugin Presets, add QuestSandbox.QuestExport.3 > QuestExport.cs, press "Set current as user defaults", then retry.')
             time.sleep(1)
         raise AutoExportError(f'Timed out after {timeout} s waiting for VaM to export.')
     finally:

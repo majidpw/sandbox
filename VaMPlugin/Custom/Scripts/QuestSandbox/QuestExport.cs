@@ -25,7 +25,7 @@ namespace QuestSandbox
 {
     public class QuestExport : MVRScript
     {
-        const string Version = "1.0";
+        const string Version = "1.1";
         const string OutRoot = "Saves/QuestExport";
         JSONStorableString status;
         JSONStorableFloat textureSize;
@@ -324,10 +324,24 @@ namespace QuestSandbox
             return list;
         }
 
+        // Render materials of a DAZMesh. Characters and clothing are drawn by a DAZSkinV2 (GPU skinning)
+        // whose GPUmaterials carry the loaded textures; DAZMesh.materials can be empty for those, which
+        // exported the first yen character without any material. Prefer the skin's materials.
         public static Material[] Materials(Component c)
         {
             var m = c as DAZMesh;
-            return m != null ? m.materials : null;
+            if (m == null) return null;
+            var atom = m.GetComponentInParent<Atom>();
+            if (atom != null)
+                foreach (var skin in atom.GetComponentsInChildren<DAZSkinV2>(true))
+                    if (skin.dazMesh == m && Any(skin.GPUmaterials)) return skin.GPUmaterials;
+            return m.materials;
+        }
+        static bool Any(Material[] mats)
+        {
+            if (mats == null) return false;
+            foreach (var x in mats) if (x != null) return true;
+            return false;
         }
 
         public static string Kind(Component c, Atom atom)

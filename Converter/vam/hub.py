@@ -9,7 +9,7 @@
 - Every file is checked (name pattern, size, valid zip with meta.json) and written atomically into
   <VaM>/AddonPackages/QuestSandboxDownloads/. Dependencies of dependencies are resolved recursively.
 """
-import json, os, pathlib, re, ssl, tempfile, urllib.request, zipfile
+import json, os, pathlib, re, socket, ssl, tempfile, time, urllib.error, urllib.request, zipfile
 
 from .vamfs import VAR_RE, REF_RE
 
@@ -37,6 +37,7 @@ class HubClient:
     def __init__(self, base_url=HUB, consent=False, timeout=60, user_agent='QuestSandbox-ModelConverter'):
         self.base = base_url.rstrip('/'); self.consent = consent; self.timeout = timeout; self.ua = user_agent
         self.ctx = ssl.create_default_context()
+        self.attempts = 4; self.backoff = 2.0
 
     def _request(self, url, data=None, headers=None):
         h = {'User-Agent': self.ua}
@@ -44,7 +45,19 @@ class HubClient:
             h['Cookie'] = CONSENT_COOKIE
         h.update(headers or {})
         req = urllib.request.Request(url, data=data, headers=h, method='POST' if data is not None else 'GET')
-        return urllib.request.urlopen(req, timeout=self.timeout, context=self.ctx if url.startswith('https') else None)
+        # Retries network-level failures (connection reset/refused, timeouts); HTTP errors are not retried.
+        for attempt in range(self.attempts):
+            try:
+                return urllib.request.urlopen(req, timeout=self.timeout, context=self.ctx if url.startswith('https') else None)
+            except urllib.error.HTTPError:
+                raise
+            except (urllib.error.URLError, ConnectionError, socket.timeout, TimeoutError) as e:
+                if attempt + 1 >= self.attempts:
+                    raise HubError(f'Cannot reach {self.base} after {self.attempts} attempts ({getattr(e, "reason", e)}). '
+                                   'A "connection reset/forcibly closed" error usually means the Hub is blocked on this network '
+                                   '(ISP, firewall or antivirus web filter). Try a VPN, or download the missing packages in a browser '
+                                   'from the Hub and put them in VaM\'s AddonPackages folder, then convert again.') from e
+                time.sleep(self.backoff * (2 ** attempt))
 
     def find_packages(self, refs):
         """Returns {query_ref: info or None}. '.latest'/'.minN' are queried without a version (Hub returns its newest)."""
