@@ -50,6 +50,13 @@ public sealed class RagdollController : MonoBehaviour {
     public Quaternion TargetLocal(Body b) => targetLocal[(int)b];
     // Gaze: desired head local rotation, applied through the head joint drive (no teleporting).
     public void SetHeadOverride(Quaternion? local) => headOverride = local;
+    // Small additive motion layered on the pose targets (IdleLife: breathing, sway, glances). Moves the
+    // body through the joint drives like any pose, never by setting positions.
+    Quaternion[] idle;
+    public void SetIdle(Body b, Quaternion offset) {
+        if (idle == null) { idle = new Quaternion[bodies.Length]; for (int i = 0; i < idle.Length; i++) idle[i] = Quaternion.identity; }
+        idle[(int)b] = offset;
+    }
     public bool Driven => Mode == PhysicsMode.PoseSprings || Mode == PhysicsMode.ActiveRagdoll;
 
     public void OnImpact(float impulse, float relativeSpeed) {
@@ -62,19 +69,27 @@ public sealed class RagdollController : MonoBehaviour {
     // Moves the point the muscles/balance assist hold the pelvis to (stick locomotion). Pose-spring rigs
     // move their kinematic pelvis with it; active ragdolls are pulled along by the balance assist.
     // Passive ragdolls have no anchor and are not moved.
+    // Pose-spring rigs move rigidly as one piece: the model root (which carries every bone, the mesh
+    // objects and all bodies) is moved in the physics step. Moving only the pelvis left the root and any
+    // bones outside the pelvis chain behind, stretching the skin back to the old spot.
     public bool MoveAnchor(Vector3 delta, float yawDegrees) {
         if (!Driven || bodies == null || !bodies[0]) return false;
+        if (Mode == PhysicsMode.PoseSprings) { pendingMove += delta; pendingYaw += yawDegrees; return true; }
         anchorPos += delta;
-        if (Mathf.Abs(yawDegrees) > 1e-4f) {
-            var q = Quaternion.AngleAxis(yawDegrees, Vector3.up);
-            anchorRot = q * anchorRot;
-        }
-        if (Mode == PhysicsMode.PoseSprings) {
-            var hips = bodies[0];
-            hips.MovePosition(anchorPos + anchorRot * restOffset[0]);
-            hips.MoveRotation(anchorRot * restRotation[0]);
-        }
+        if (Mathf.Abs(yawDegrees) > 1e-4f) anchorRot = Quaternion.AngleAxis(yawDegrees, Vector3.up) * anchorRot;
         return true;
+    }
+    Vector3 pendingMove; float pendingYaw;
+
+    void ApplyPendingMove() {
+        if (pendingMove == Vector3.zero && Mathf.Abs(pendingYaw) < 1e-4f) return;
+        var pivot = bodies[0].position;
+        var q = Quaternion.AngleAxis(pendingYaw, Vector3.up);
+        transform.SetPositionAndRotation(pivot + q * (transform.position - pivot) + pendingMove, q * transform.rotation);
+        Physics.SyncTransforms();                       // bodies follow their (moved) transforms this step
+        foreach (var rb in bodies) if (rb && !rb.isKinematic) { rb.linearVelocity = q * rb.linearVelocity; rb.angularVelocity = q * rb.angularVelocity; }
+        anchorPos = pivot + q * (anchorPos - pivot) + pendingMove; anchorRot = q * anchorRot;
+        pendingMove = Vector3.zero; pendingYaw = 0;
     }
 
     public void Recover() {
@@ -95,6 +110,7 @@ public sealed class RagdollController : MonoBehaviour {
     void FixedUpdate() {
         if (bodies == null || !bodies[0]) return;
         float dt = Time.fixedDeltaTime;
+        ApplyPendingMove();
         ImpactFactor = Mathf.MoveTowards(ImpactFactor, 1, .55f * dt);
         float strength = Driven ? SandboxSettings.MuscleStrength * ImpactFactor : 0;
         if (recovering) strength = Mathf.Max(strength, .9f);
@@ -146,6 +162,7 @@ public sealed class RagdollController : MonoBehaviour {
             j.slerpDrive = new JointDrive { positionSpring = spring, positionDamper = spring * DampingRatio, maximumForce = spring > 0 ? spring * 4f : 0 };
             var target = targetLocal[i];
             if (i == (int)Body.Head && headOverride.HasValue) target = headOverride.Value;
+            else if (idle != null) target = target * idle[i];
             RigPhysics.SetTargetLocalRotation(j, target, startLocal[i]);
         }
     }

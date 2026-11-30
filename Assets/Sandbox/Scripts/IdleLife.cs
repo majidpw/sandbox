@@ -6,12 +6,18 @@ namespace QuestSandbox {
 //  - Blinking through blend shapes named like blink / eyes closed / eyelids (if the model has them).
 //  - Breathing: tiny chest/spine scale-free rotation on static models; a "breath" blend shape if present.
 //  - Eye micro-movements (saccades) when gaze is neutral, on eye bones.
-// Never moves dynamic rigidbodies: on physics models only blend shapes and eye bones are touched.
+//  - Body idle: breathing in spine/chest, slow weight shift, relaxed arm sway, head drift and an
+//    occasional glance. Physics rigs get it as small additive joint-drive targets
+//    (RagdollController.SetIdle); static rigs get the same offsets on the bones (undone each frame,
+//    so poses set by other components are kept).
+// Never moves dynamic rigidbodies directly.
 public sealed class IdleLife : MonoBehaviour {
     readonly List<(SkinnedMeshRenderer r, int i)> blink = new List<(SkinnedMeshRenderer, int)>(), breath = new List<(SkinnedMeshRenderer, int)>();
     HumanoidMap map; Transform chest, leftEye, rightEye; Quaternion chestRest, leftRest, rightRest;
     bool staticModel; float nextBlink, blinkT = -1, nextSaccade; Vector2 saccade, saccadeTarget;
-    CharacterDirection direction;
+    CharacterDirection direction; RagdollController rag;
+    readonly Quaternion[] applied = new Quaternion[HumanoidMap.BodyCount];
+    bool cleared; float seed, nextGlance, glanceEnd; Vector2 glance, glanceNow;
 
     void Start() {
         map = HumanoidMap.Build(gameObject);
@@ -29,10 +35,16 @@ public sealed class IdleLife : MonoBehaviour {
             }
         }
         nextBlink = Time.time + Random.Range(2f, 5f);
+        rag = GetComponent<RagdollController>(); seed = Random.Range(0f, 100f); nextGlance = Time.time + Random.Range(4f, 9f);
+        for (int i = 0; i < applied.Length; i++) applied[i] = Quaternion.identity;
     }
 
     void LateUpdate() {
-        if (!SandboxSettings.IdleLife) return;
+        if (!SandboxSettings.IdleLife) {
+            if (!cleared) { for (int i = 0; i < applied.Length; i++) Set((Body)i, Quaternion.identity); cleared = true; }
+            return;
+        }
+        cleared = false;
         float t = Time.time;
         // Blink: 0.12 s close, 0.15 s open, every 2-6 s.
         if (blink.Count > 0) {
@@ -46,7 +58,7 @@ public sealed class IdleLife : MonoBehaviour {
         }
         float breathe = (Mathf.Sin(t * 2f * Mathf.PI / 4.2f) + 1) * .5f; // ~14 breaths per minute
         foreach (var (r, i) in breath) r.SetBlendShapeWeight(i, breathe * 35f);
-        if (staticModel && chest) chest.localRotation = chestRest * Quaternion.Euler(-breathe * 1.2f, 0, 0);
+        BodyIdle(t, breathe);
         // Saccades only while gaze is neutral (CharacterDirection owns eyes otherwise).
         if (!direction) direction = GetComponent<CharacterDirection>();
         bool gazeFree = !direction || direction.Gaze == CharacterDirection.GazeMode.Neutral;
@@ -57,6 +69,35 @@ public sealed class IdleLife : MonoBehaviour {
             if (leftEye) leftEye.localRotation = leftRest * q;
             if (rightEye) rightEye.localRotation = rightRest * q;
         }
+    }
+
+
+    // Slow, low-amplitude motion from Perlin noise: reads as a person standing, not a looping animation.
+    float N(float t, float k) => Mathf.PerlinNoise(seed + k, t) * 2f - 1f;
+
+    void BodyIdle(float t, float breathe) {
+        bool gazeFree = !direction || direction.Gaze == CharacterDirection.GazeMode.Neutral;
+        if (t >= nextGlance) { glance = new Vector2(Random.Range(-25f, 25f), Random.Range(-8f, 6f)); glanceEnd = t + Random.Range(1.2f, 2.5f); nextGlance = t + Random.Range(6f, 14f); }
+        var g = t < glanceEnd ? glance : Vector2.zero;
+        glanceNow = Vector2.Lerp(glanceNow, g, 1 - Mathf.Exp(-2.5f * Time.deltaTime));
+        float slow = t * .08f, mid = t * .23f;
+        Set(Body.Hips, Quaternion.Euler(N(slow, 1) * 1.2f, N(slow, 2) * 2f, N(slow, 3) * 2.2f));       // weight shift
+        Set(Body.Spine, Quaternion.Euler(-breathe * 1.4f + N(mid, 4) * .8f, N(slow, 5) * 1.5f, -N(slow, 3) * 1.4f));
+        Set(Body.Chest, Quaternion.Euler(-breathe * 2.2f, N(mid, 6) * 1.2f, 0));
+        if (gazeFree) Set(Body.Head, Quaternion.Euler(glanceNow.y + N(mid, 7) * 3f, glanceNow.x + N(mid, 8) * 5f, N(slow, 9) * 2f));
+        Set(Body.LeftUpperArm, Quaternion.Euler(N(mid, 10) * 3f, 0, N(mid, 11) * 2f + breathe * .8f));
+        Set(Body.RightUpperArm, Quaternion.Euler(N(mid, 12) * 3f, 0, -N(mid, 13) * 2f - breathe * .8f));
+        Set(Body.LeftForearm, Quaternion.Euler(N(mid, 14) * 2.5f, 0, 0));
+        Set(Body.RightForearm, Quaternion.Euler(N(mid, 15) * 2.5f, 0, 0));
+    }
+
+    void Set(Body b, Quaternion offset) {
+        int i = (int)b;
+        if (rag) { if (rag.Driven) rag.SetIdle(b, offset); return; }
+        if (!staticModel || map == null) return;
+        var bone = map[b]; if (!bone) return;
+        bone.localRotation = bone.localRotation * Quaternion.Inverse(applied[i]) * offset;   // replace last frame's offset only
+        applied[i] = offset;
     }
 }
 }
