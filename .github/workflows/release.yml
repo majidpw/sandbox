@@ -5,6 +5,8 @@ name: Publish release
 on:
   push:
     tags: ['v*']        # git tag v0.7.0 && git push origin v0.7.0 -> newest ModelConverter, ModelTransfer and APK
+  release:
+    types: [published]  # or publish a release (tag v...) on GitHub: the files are attached to it
   workflow_dispatch:
     inputs:
       run_id:
@@ -40,8 +42,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ inputs.run_id }}
-          TAG: ${{ inputs.tag || github.ref_name }}
-          TITLE: ${{ inputs.title || format('Quest Sandbox {0}', github.ref_name) }}
+          TAG: ${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
+          TITLE: ${{ inputs.title || format('Quest Sandbox {0}', github.event.release.tag_name || github.ref_name) }}
           NAMES: ${{ inputs.artifacts || 'ModelConverter ModelTransfer QuestSandbox.apk' }}
           NOTES: ${{ inputs.notes }}
         run: |
