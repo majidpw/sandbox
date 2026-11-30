@@ -109,6 +109,66 @@ class AICreatorTest(unittest.TestCase):
         finally:
             srv.shutdown()
 
+    def big_catalog(self):
+        cat = ai.Catalog()
+        cat.morphs = [{'id': f'Creator{i % 50}.MorphPack{i % 7}.3:/Custom/Atom/Person/Morphs/female/Creator/Pack/Very Long Morph Name {i}.vmi',
+                       'name': f'Morph {i}', 'group': 'Head/Nose' if i % 3 else 'Body/Torso', 'min': 0, 'max': 1} for i in range(6000)]
+        cat.clothing = [{'id': f'Creator.Clothes{i}.1:/Custom/Clothing/Female/Creator/Item{i}/Item{i}.vam', 'name': f'Item {i}', 'tags': 'top'} for i in range(2500)]
+        cat.clothing.append({'id': 'Jackaroo.Dress.1:/Custom/Clothing/Female/J/Summer/Summer.vam', 'name': 'Green summer dress', 'tags': 'dress'})
+        cat.hair = [{'id': f'H.Hair{i}.1:/Custom/Hair/Female/H/{i}.vam', 'name': f'Hair {i}', 'tags': ''} for i in range(800)]
+        cat.looks = [{'id': f'L.Look{i}.1:/Custom/Atom/Person/Appearance/{i}.vap', 'name': f'Look {i}'} for i in range(300)]
+        return cat
+
+    def test_catalog_fits_context_and_keeps_matches(self):
+        cat = self.big_catalog()
+        for budget in (16384 - 5500, 4000):
+            text = ai.catalog_text(cat, budget, 'woman in a green summer dress')
+            self.assertLessEqual(ai.tokens(ai.SYSTEM + text), budget)
+            self.assertIn('Green summer dress', text)
+            self.assertNotIn('/Custom/', text)
+        code = next(x['sid'] for x in cat.clothing if x['name'] == 'Green summer dress')
+        plan = ai.clean_plan({'name': 'x', 'refusal': '', 'picture_kind': 'none', 'base_look': 'l1', 'skin': '', 'hair': ['h2'],
+                              'clothing': [code, 'c999999'], 'morphs': [{'id': 'm5', 'value': .5}], 'notes': ''}, cat)
+        self.assertTrue(plan['clothing'][0].startswith('Jackaroo.Dress.1:/'))
+        self.assertEqual(plan['base_look'], cat.looks[0]['id']); self.assertEqual(plan['morphs'][0]['id'], cat.morphs[4]['id'])
+        self.assertIn('c999999', plan['dropped'])
+
+    def serve(self, handler):
+        srv = http.server.HTTPServer(('127.0.0.1', 0), handler); threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.shutdown)
+        return f'http://127.0.0.1:{srv.server_port}'
+
+    def test_context_too_long_retries_smaller_and_errors_are_clear(self):
+        plan = json.dumps(self.raw_plan()); sizes = []
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                n = len(body['messages'][0]['content']); sizes.append(n)
+                if n > 30000:
+                    data = json.dumps({'error': f'request ({n // 3} tokens) exceeds the available context size (16384 tokens), try increasing it'}).encode(); self.send_response(400)
+                else:
+                    data = json.dumps({'message': {'content': 'Here you go:\n```json\n' + plan + '\n```'}}).encode(); self.send_response(200)
+                self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data)
+
+            def log_message(self, *a):
+                pass
+        url = self.serve(H); notes = []
+        got = ai.plan_with_local('dress', self.big_catalog(), url=url, model='m', context=32768, progress=notes.append)
+        self.assertEqual(got['name'], 'Test Runner!'); self.assertGreater(sizes[0], sizes[-1])
+        self.assertTrue(any('smaller' in n for n in notes))
+
+        class Mem(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers['Content-Length']))
+                data = json.dumps({'error': 'model requires more system memory (40 GiB) than is available (20 GiB)'}).encode()
+                self.send_response(500); self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data)
+
+            def log_message(self, *a):
+                pass
+        with self.assertRaisesRegex(ai.CreatorError, 'Not enough memory'):
+            ai.plan_with_local('x', self.cat, url=self.serve(Mem), model='m')
+
     def test_end_to_end_with_stub_ai(self):
         launcher = lambda cmd, cwd: subprocess.Popen([sys.executable, str(ROOT / 'Tests' / 'fake_vam.py'), str(self.root), str(self.sample / 'SampleCharacter.qsx.json'), 'ok'])
         opts = pipeline.Options(vam_root=str(self.root), weights='envelope', previews=False)

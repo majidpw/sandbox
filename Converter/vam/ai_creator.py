@@ -8,7 +8,7 @@ The AI never invents assets: every id it returns is checked against the scanned 
 anything unknown is dropped. Backends: the Claude API (user's own API key) or a local model server
 on the PC (Ollama, or any server with an OpenAI-style /v1/chat/completions endpoint such as LM Studio).
 """
-import json, pathlib, re, urllib.error, urllib.request
+import json, pathlib, re, socket, urllib.error, urllib.request
 from dataclasses import dataclass, field
 
 from .vamfs import VaMFileSystem, parse_var_name
@@ -16,11 +16,11 @@ from .vamfs import VaMFileSystem, parse_var_name
 APPEARANCE_DIR = pathlib.PurePosixPath('Custom/Atom/Person/Appearance/QuestSandboxAI')
 DEFAULT_CLAUDE_MODEL = 'claude-opus-5-5'
 DEFAULT_LOCAL_URL = 'http://127.0.0.1:11434'   # Ollama
-MAX_MORPHS_IN_PROMPT = {'claude': 2500, 'local': 400}
 # Two AI slots: 'text' (no picture) and 'vision' (picture attached). type: 'local' (Ollama, or an
 # OpenAI-style server when the URL ends in /v1) or 'claude'. Both editable in the GUI / CLI.
-DEFAULT_SLOTS = {'text': {'type': 'local', 'url': DEFAULT_LOCAL_URL, 'model': 'qwen36:latest'},
-                 'vision': {'type': 'local', 'url': DEFAULT_LOCAL_URL, 'model': 'huihui_ai/qwen3-vl-abliterated:30b'}}
+DEFAULT_SLOTS = {'text': {'type': 'local', 'url': DEFAULT_LOCAL_URL, 'model': 'qwen36:latest', 'context': '16384'},
+                 'vision': {'type': 'local', 'url': DEFAULT_LOCAL_URL, 'model': 'huihui_ai/qwen3-vl-abliterated:30b', 'context': '16384'}}
+CLAUDE_CATALOG_TOKENS = 150000
 
 
 class CreatorError(Exception):
@@ -37,6 +37,24 @@ class Catalog:
 
     def ids(self, kind):
         return {x['id'] for x in getattr(self, kind)}
+
+    PREFIX = {'looks': 'l', 'skins': 's', 'hair': 'h', 'clothing': 'c', 'morphs': 'm'}
+
+    def short_ids(self):
+        """Short codes (l1, c12, m345...) used in prompts instead of long package paths (~5x fewer tokens)."""
+        for kind, pre in self.PREFIX.items():
+            for i, x in enumerate(getattr(self, kind), 1):
+                x.setdefault('sid', f'{pre}{i}')
+
+    def resolve(self, kind, value):
+        """Short code or full id -> full id (None if unknown)."""
+        if not value:
+            return None
+        self.short_ids()
+        for x in getattr(self, kind):
+            if value == x['sid'] or value == x['id']:
+                return x['id']
+        return None
 
     def summary(self):
         return {k: len(getattr(self, k)) for k in ('looks', 'skins', 'hair', 'clothing', 'morphs')}
@@ -154,16 +172,64 @@ If the character is, or appears to be, under 18, set refusal. Say in notes which
 Return JSON matching the schema."""
 
 
-def catalog_text(cat, limit_morphs):
-    def lines(items, extra):
-        return '\n'.join(f"{x['id']} | {x['name']}" + (f" | {extra(x)}" if extra(x) else '') for x in items)
-    morphs = sorted(cat.morphs, key=lambda m: (m['group'], m['name']))[:limit_morphs]
-    return ('\n\n# Appearance presets (base_look)\n' + lines(cat.looks, lambda x: '') +
-            '\n\n# Skin presets (skin)\n' + lines(cat.skins, lambda x: '') +
-            '\n\n# Hair (hair)\n' + lines(cat.hair, lambda x: x.get('tags', '')) +
-            '\n\n# Clothing (clothing)\n' + lines(cat.clothing, lambda x: x.get('tags', '')) +
-            '\n\n# Morphs (morphs: id | name | group | range)\n' +
-            '\n'.join(f"{m['id']} | {m['name']} | {m['group']} | {m['min']:g}..{m['max']:g}" for m in morphs))
+def tokens(text):
+    return int(len(text) / 3.2) + 1            # rough token estimate (works for Qwen, Llama and Claude)
+
+
+def catalog_text(cat, budget_tokens, description=''):
+    """Catalog for the prompt, within a token budget: short codes, items matching the description first,
+    then a balanced share of every category (morphs fill the remainder, face/body groups first)."""
+    cat.short_ids()
+    words = {w for w in re.findall(r'[a-z]{3,}', (description or '').lower())} - {'and', 'the', 'with', 'her', 'his', 'she', 'for', 'very'}
+    def score(x):
+        t = f"{x['name']} {x.get('tags', '')} {x.get('group', '')}".lower()
+        return sum(w in t for w in words)
+    def line(kind, x):
+        if kind == 'morphs':
+            return f"{x['sid']} | {x['name']} | {x['group']} | {x['min']:g}..{x['max']:g}"
+        extra = x.get('tags', '')
+        return f"{x['sid']} | {x['name']}" + (f' | {extra}' if extra else '')
+    shares = {'looks': .08, 'skins': .05, 'hair': .12, 'clothing': .25, 'morphs': .5}
+    useful = ('head', 'face', 'eye', 'nose', 'lip', 'mouth', 'jaw', 'chin', 'cheek', 'brow', 'ear', 'body', 'torso', 'chest',
+              'breast', 'waist', 'hip', 'glute', 'leg', 'arm', 'shoulder', 'neck', 'height')
+    chosen = {k: [] for k in shares}; picked = set(); used = 0
+    budget = max(budget_tokens - tokens(SYSTEM) - 600, 800)
+    ordered = {k: sorted(getattr(cat, k), key=lambda x: (-score(x), not any(u in (x.get('group', '') + x['name']).lower() for u in useful), x['name']))
+               for k in shares}
+    # 1) everything that matches the description, 2) each category up to its share, 3) morphs fill the rest
+    for k in shares:
+        for x in ordered[k]:
+            if score(x) <= 0:
+                break
+            t = tokens(line(k, x)) + 1
+            if used + t > budget * .5:
+                break
+            chosen[k].append(x); picked.add(id(x)); used += t
+    for k, share in shares.items():
+        cap = budget * share
+        spent = sum(tokens(line(k, x)) + 1 for x in chosen[k])
+        for x in ordered[k]:
+            if id(x) in picked:
+                continue
+            t = tokens(line(k, x)) + 1
+            if spent + t > cap or used + t > budget:
+                break
+            chosen[k].append(x); picked.add(id(x)); spent += t; used += t
+    for x in ordered['morphs']:
+        if id(x) in picked:
+            continue
+        t = tokens(line('morphs', x)) + 1
+        if used + t > budget:
+            break
+        chosen['morphs'].append(x); picked.add(id(x)); used += t
+    titles = {'looks': 'Appearance presets (base_look)', 'skins': 'Skin presets (skin)', 'hair': 'Hair (hair)',
+              'clothing': 'Clothing (clothing)', 'morphs': 'Morphs (morphs: code | name | group | range)'}
+    total = {k: len(getattr(cat, k)) for k in shares}
+    out = '\n\nUse the short codes (l1, s1, h1, c1, m1...) as ids.'
+    for k in shares:
+        more = f' (showing {len(chosen[k])} of {total[k]})' if len(chosen[k]) < total[k] else ''
+        out += f'\n\n# {titles[k]}{more}\n' + '\n'.join(line(k, x) for x in chosen[k])
+    return out
 
 
 def load_reference_image(path, max_side=1568):
@@ -185,15 +251,17 @@ def _user_text(description, has_image):
     return description
 
 
-def plan_with_claude(description, cat, api_key=None, model=DEFAULT_CLAUDE_MODEL, image=None):
+def plan_with_claude(description, cat, api_key=None, model=DEFAULT_CLAUDE_MODEL, image=None, progress=None):
     import anthropic
     client = anthropic.Anthropic(api_key=api_key) if api_key else anthropic.Anthropic()
+    if progress:
+        progress(f'Sending the description and your parts list to Claude ({model})...')
     try:
         resp = client.beta.messages.create(
             model=model, max_tokens=16000,
             betas=['server-side-fallback-2026-07-01'], fallbacks='default',
             cache_control={'type': 'ephemeral'},                     # the catalog repeats across runs
-            system=SYSTEM + catalog_text(cat, MAX_MORPHS_IN_PROMPT['claude']),
+            system=SYSTEM + catalog_text(cat, CLAUDE_CATALOG_TOKENS, description),
             messages=[{'role': 'user', 'content': ([{'type': 'image', 'source': {'type': 'base64', 'media_type': image[1], 'data': image[0]}}] if image else [])
                        + [{'type': 'text', 'text': _user_text(description, bool(image))}]}],
             output_config={'effort': 'medium', 'format': {'type': 'json_schema', 'schema': PLAN_SCHEMA}},
@@ -242,37 +310,73 @@ def _post_local(endpoint, body, timeout, url, model):
             last = f'HTTP {e.code}' + (f': {detail}' if detail else '')
             if e.code == 404 and 'model' in str(detail).lower():
                 raise CreatorError(f'Model "{model}" is not installed in Ollama ({detail}). Run: ollama pull {model} - or pick a name from "ollama list".')
+            if e.code == 500 and 'memory' in str(detail).lower():
+                raise CreatorError(f'Not enough memory to run "{model}" with this context size ({detail}). '
+                                   'Lower Context in the AI table (e.g. 8192) or choose a smaller model.')
+            if 'context' in str(detail).lower():
+                raise CreatorError(f'Request too long for the model context ({detail}).')
             if e.code != 400:
                 break
+        except (TimeoutError, socket.timeout):
+            raise CreatorError(f'The local AI took longer than {timeout // 60} minutes. Try a smaller model, a smaller Context, or Effort "quick".')
         except Exception as e:
             raise CreatorError(f'Local AI server at {url} did not answer ({e}). Is Ollama / LM Studio running with model "{model}"?')
     raise CreatorError(f'Local AI server at {url} rejected the request ({last}). Model: "{model}".')
 
 
-def plan_with_local(description, cat, url=DEFAULT_LOCAL_URL, model='llama3.1', timeout=600, image=None):
-    """Ollama (/api/chat) or an OpenAI-style local server (URL ending in /v1)."""
-    url = url.rstrip('/')
-    system = SYSTEM + catalog_text(cat, MAX_MORPHS_IN_PROMPT['local'])
-    msgs = [{'role': 'system', 'content': system}, {'role': 'user', 'content': _user_text(description, bool(image))}]
-    if url.endswith('/v1'):
-        body = {'model': model, 'messages': msgs, 'temperature': 0.4,
-                'response_format': {'type': 'json_schema', 'json_schema': {'name': 'character_plan', 'schema': PLAN_SCHEMA}}}
-        endpoint = url + '/chat/completions'
-        if image:   # OpenAI-style multimodal content
-            msgs[1]['content'] = [{'type': 'image_url', 'image_url': {'url': f'data:{image[1]};base64,{image[0]}'}},
-                                  {'type': 'text', 'text': msgs[1]['content']}]
-    else:
-        # num_ctx: Ollama's default context (2-4k tokens) silently truncates the parts catalog.
-        # think=False: Qwen3 / reasoning models answer directly (faster; no thinking text mixed into the JSON).
-        body = {'model': model, 'messages': msgs, 'format': PLAN_SCHEMA, 'stream': False, 'think': False,
-                'options': {'temperature': 0.4, 'num_ctx': 16384}}
-        endpoint = url + '/api/chat'
-        if image:   # Ollama vision models (e.g. qwen3-vl, llava) take base64 images on the message
-            msgs[1]['images'] = [image[0]]
-    data = _post_local(endpoint, body, timeout, url, model)
-    text = data['choices'][0]['message']['content'] if 'choices' in data else (data.get('message') or {}).get('content', '')
-    text = re.sub(r'(?s)<think>.*?</think>', '', text or '').strip()   # some servers still return thinking inline
-    return _json(text)
+def _context(value, default=16384):
+    try:
+        return max(4096, int(str(value).strip() or default))
+    except (TypeError, ValueError):
+        return default
+
+
+def plan_with_local(description, cat, url=DEFAULT_LOCAL_URL, model='qwen36:latest', timeout=900, image=None, context=16384, progress=None):
+    """Ollama (/api/chat) or an OpenAI-style local server (URL ending in /v1). The catalog is sized to the
+    model's context (num_ctx); if the server still reports the request as too long, it is halved and retried."""
+    url = url.rstrip('/'); context = _context(context)
+    reserve = 2500 + (3000 if image else 0)                  # answer + picture tokens
+    budget = context - reserve
+    last = None; say = progress or (lambda m: None)
+    for attempt in range(4):
+        system = SYSTEM + catalog_text(cat, budget, description)
+        shown = system.count('\n') - SYSTEM.count('\n')
+        say(f'AI catalog: {shown} of {sum(cat.summary().values())} items, ~{tokens(system):,} tokens for a {context:,}-token context. '
+            f'Waiting for {model}' + (' (picture attached)' if image else '') + '...')
+        msgs = [{'role': 'system', 'content': system}, {'role': 'user', 'content': _user_text(description, bool(image))}]
+        if url.endswith('/v1'):
+            body = {'model': model, 'messages': msgs, 'temperature': 0.4,
+                    'response_format': {'type': 'json_schema', 'json_schema': {'name': 'character_plan', 'schema': PLAN_SCHEMA}}}
+            endpoint = url + '/chat/completions'
+            if image:   # OpenAI-style multimodal content
+                msgs[1]['content'] = [{'type': 'image_url', 'image_url': {'url': f'data:{image[1]};base64,{image[0]}'}},
+                                      {'type': 'text', 'text': msgs[1]['content']}]
+        else:
+            # num_ctx: room for the catalog; think=False: reasoning models answer directly.
+            body = {'model': model, 'messages': msgs, 'format': PLAN_SCHEMA, 'stream': False, 'think': False,
+                    'options': {'temperature': 0.4, 'num_ctx': context}}
+            endpoint = url + '/api/chat'
+            if image:   # Ollama vision models (e.g. qwen3-vl, llava) take base64 images on the message
+                msgs[1]['images'] = [image[0]]
+        try:
+            data = _post_local(endpoint, body, timeout, url, model)
+        except CreatorError as e:
+            if 'context' in str(e).lower() and budget > 1500:
+                last = e; budget //= 2
+                say(f'The model reported the request as too long; retrying with a smaller catalog ({budget:,} tokens).')
+                continue
+            raise
+        text = data['choices'][0]['message']['content'] if 'choices' in data else (data.get('message') or {}).get('content', '')
+        text = re.sub(r'(?s)<think>.*?</think>', '', text or '').strip()   # some servers still return thinking inline
+        plan = _json(text)
+        if not plan:
+            m = re.search(r'(?s)\{.*\}', text)                     # JSON wrapped in prose / code fences
+            plan = _json(m.group(0)) if m else {}
+        if plan:
+            return plan
+        last = CreatorError('The AI answer was not valid JSON.')
+        say('The AI answer was not valid JSON; asking again.')
+    raise last or CreatorError('The local AI gave no usable answer.')
 
 
 def clean_plan(plan, cat):
@@ -287,14 +391,16 @@ def clean_plan(plan, cat):
            'picture_kind': plan.get('picture_kind') if plan.get('picture_kind') in ('none', 'fictional', 'photo') else 'none'}
     for key, kind in (('base_look', 'looks'), ('skin', 'skins')):
         v = plan.get(key) or ''
-        if v and v not in cat.ids(kind):
-            dropped.append(v); v = ''
-        out[key] = v
+        full = cat.resolve(kind, v)
+        if v and not full:
+            dropped.append(v)
+        out[key] = full or ''
     for key in ('hair', 'clothing'):
-        ok = cat.ids(key)
-        out[key] = [v for v in dict.fromkeys(plan.get(key) or []) if v in ok]
-        dropped += [v for v in plan.get(key) or [] if v not in ok]
-    by_id = {m['id']: m for m in cat.morphs}
+        vals = [v for v in (plan.get(key) or []) if isinstance(v, str)]
+        out[key] = [x for x in dict.fromkeys(cat.resolve(key, v) for v in vals) if x]
+        dropped += [v for v in vals if not cat.resolve(key, v)]
+    cat.short_ids()
+    by_id = {m['id']: m for m in cat.morphs}; by_id.update({m['sid']: m for m in cat.morphs})
     morphs = []
     for m in (plan.get('morphs') or [])[:60]:
         info = by_id.get(m.get('id') if isinstance(m, dict) else None)
@@ -311,11 +417,12 @@ def clean_plan(plan, cat):
     return out
 
 
-def plan_with_slot(slot, description, cat, api_key=None, image=None):
+def plan_with_slot(slot, description, cat, api_key=None, image=None, progress=None):
     slot = slot or {}
     if slot.get('type') == 'claude':
-        return plan_with_claude(description, cat, api_key=api_key, model=slot.get('model') or DEFAULT_CLAUDE_MODEL, image=image)
-    return plan_with_local(description, cat, url=slot.get('url') or DEFAULT_LOCAL_URL, model=slot.get('model') or 'qwen36:latest', image=image)
+        return plan_with_claude(description, cat, api_key=api_key, model=slot.get('model') or DEFAULT_CLAUDE_MODEL, image=image, progress=progress)
+    return plan_with_local(description, cat, url=slot.get('url') or DEFAULT_LOCAL_URL, model=slot.get('model') or 'qwen36:latest', image=image,
+                           context=slot.get('context') or 16384, progress=progress)
 
 
 def chat_json(slot, system, text, images, schema, api_key=None, timeout=600):
@@ -345,7 +452,7 @@ def chat_json(slot, system, text, images, schema, api_key=None, timeout=600):
         endpoint = url + '/chat/completions'
     else:
         msgs[1]['images'] = [b for b, _ in images]
-        body = {'model': model, 'messages': msgs, 'format': schema, 'stream': False, 'think': False, 'options': {'temperature': .3, 'num_ctx': 16384}}
+        body = {'model': model, 'messages': msgs, 'format': schema, 'stream': False, 'think': False, 'options': {'temperature': .3, 'num_ctx': _context(slot.get('context'))}}
         endpoint = url + '/api/chat'
     data = _post_local(endpoint, body, timeout, url, model)
     out = data['choices'][0]['message']['content'] if 'choices' in data else (data.get('message') or {}).get('content', '')

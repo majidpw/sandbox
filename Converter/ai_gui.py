@@ -20,7 +20,7 @@ class AITab(ttk.Frame):
         self.slots = {}
         for kind in ('text', 'vision'):   # two AI slots: no picture -> text AI, picture -> vision AI
             d = {**DEFAULT_SLOTS[kind], **(s.get(f'ai_{kind}') or {})}
-            self.slots[kind] = {k: tk.StringVar(value=d.get(k, '')) for k in ('type', 'url', 'model')}
+            self.slots[kind] = {k: tk.StringVar(value=str(d.get(k, ''))) for k in ('type', 'url', 'model', 'context')}
         self.key = tk.StringVar(value=s.get('ai_key', ''))
         self.remember_key = tk.BooleanVar(value=bool(s.get('ai_key')))
         self.fictional = tk.BooleanVar(value=False)
@@ -28,7 +28,7 @@ class AITab(ttk.Frame):
         self.effort = tk.StringVar(value=s.get('ai_effort', 'normal'))
         self.mode = tk.StringVar(value=s.get('mode', 'quest'))
         self.image = tk.StringVar(); self.photo = None
-        self.q = queue.Queue(); self.busy = False; self.last = None
+        self.q = queue.Queue(); self.busy = False; self.last = None; self.status = None
         self.columnconfigure(1, weight=1)
         ttk.Label(self, text='AI character creator', font=('Segoe UI', 17, 'bold')).grid(row=0, columnspan=3, sticky='w')
         ttk.Label(self, text='Describe a character. The AI picks a look, skin, hair, clothing and body/face morphs from what is installed '
@@ -51,12 +51,14 @@ class AITab(ttk.Frame):
         ai = ttk.LabelFrame(self, text='AI models', padding=8); ai.grid(row=6, columnspan=3, sticky='ew', pady=8); ai.columnconfigure(3, weight=1)
         ttk.Label(ai, text='Slot').grid(row=0, column=0, sticky='w'); ttk.Label(ai, text='Type').grid(row=0, column=1, sticky='w')
         ttk.Label(ai, text='Server').grid(row=0, column=2, sticky='w'); ttk.Label(ai, text='Model').grid(row=0, column=3, sticky='w')
+        ttk.Label(ai, text='Context').grid(row=0, column=4, sticky='w', padx=(6, 0))
         for r, (kind, label) in enumerate((('text', 'Text AI (no picture)'), ('vision', 'Vision AI (picture)')), start=1):
             v = self.slots[kind]
             ttk.Label(ai, text=label).grid(row=r, column=0, sticky='w', padx=(0, 8))
             ttk.Combobox(ai, textvariable=v['type'], values=['local', 'claude'], width=7, state='readonly').grid(row=r, column=1, sticky='w')
             ttk.Entry(ai, textvariable=v['url'], width=28).grid(row=r, column=2, sticky='w', padx=6)
             ttk.Entry(ai, textvariable=v['model']).grid(row=r, column=3, sticky='ew')
+            ttk.Combobox(ai, textvariable=v['context'], values=['8192', '16384', '32768', '65536'], width=7).grid(row=r, column=4, sticky='w', padx=(6, 0))
         ttk.Label(ai, text='Claude API key').grid(row=3, column=0, sticky='w', pady=(6, 0))
         ttk.Entry(ai, textvariable=self.key, show='•').grid(row=3, column=1, columnspan=2, sticky='ew', pady=(6, 0), padx=(0, 6))
         ttk.Checkbutton(ai, text='Remember on this PC', variable=self.remember_key).grid(row=3, column=3, sticky='w', pady=(6, 0))
@@ -184,6 +186,11 @@ class AITab(ttk.Frame):
                 r['output'] = str(final)
             return ('report', r)
         self.write(f'Creating: {desc}')
+        from status_window import StatusWindow
+        if self.status and self.status.winfo_exists():
+            self.status.destroy()
+        fitting = bool(image) and self.fictional.get() and (self.fit_face.get() or self.fit_body.get())
+        self.status = StatusWindow(self, (desc or 'Character from picture')[:140], with_fitting=fitting, claude=used['type'] == 'claude')
         self.background(job)
 
     def send(self):
@@ -200,7 +207,10 @@ class AITab(ttk.Frame):
             while True:
                 kind, payload = self.q.get_nowait()
                 if kind == 'progress':
-                    f, m = payload; self.progress['value'] = f; self.step['text'] = m; continue
+                    f, m = payload; self.progress['value'] = f; self.step['text'] = m
+                    if self.status and self.status.winfo_exists():
+                        self.status.note(f, m)
+                    continue
                 if kind == 'log':
                     self.write(payload); continue          # progress note: the job is still running
                 if kind == 'final':
@@ -219,6 +229,8 @@ class AITab(ttk.Frame):
                         self.write(f"Done: {r['output']}  (report: {r['output']}.report.md)")
                     else:
                         self.write('Failed: ' + str(r.get('error'))); messagebox.showerror('AI creator', str(r.get('error')))
+                    if self.status and self.status.winfo_exists():
+                        self.status.finish(r, send=self.send)
                     self.progress['value'] = 1.0 if r.get('status') == 'ok' else 0
                     self.step['text'] = 'Done' if r.get('status') == 'ok' else 'Failed - see the log'
                 self.busy = False

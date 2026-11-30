@@ -789,7 +789,7 @@ def ai_create(description, output_glb, opts, backend=None, api_key=None, model=N
         if planner:
             raw = planner(description, cat) if not pic else planner(description, cat, pic)
         else:
-            raw = ai.plan_with_slot(slot, description, cat, api_key=api_key, image=pic)
+            raw = ai.plan_with_slot(slot, description, cat, api_key=api_key, image=pic, progress=lambda m: log(0.1, m))
         plan = ai.clean_plan(raw, cat)
         details['plan'] = plan
         log(0.15, f"AI plan: {plan['name']} - {len(plan['clothing'])} clothing, {len(plan['hair'])} hair, {len(plan['morphs'])} morphs. {plan['notes']}")
