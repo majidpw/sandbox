@@ -166,11 +166,17 @@ jobs:
         with:
           name: evidence-unity-tests
           path: test-results
-      - name: Make Library readable for the cache
+      - name: Make Library readable for the cache (and free disk for the cache archive)
         if: always() && !cancelled()
-        run: sudo chown -R "$(id -u):$(id -g)" Library || true
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" Library || true
+          # The cache tarball needs several GB; the Unity image and build outputs are no longer needed.
+          sudo rm -rf build out Library/Bee/artifacts Library/il2cpp_cache Temp || true
+          docker system prune -af >/dev/null 2>&1 || true
+          df -h . | tail -1
       - uses: actions/cache/save@v6
         if: always() && !cancelled()
+        continue-on-error: true   # a cache that cannot be saved must not fail a good APK
         with:
           path: Library
           key: Library-test-${{ hashFiles('Assets/**', 'Packages/**', 'ProjectSettings/**') }}-${{ github.run_id }}
@@ -280,11 +286,17 @@ jobs:
             out/apk-inspection.txt
             out/unity-build-summary.txt
           if-no-files-found: error
-      - name: Make Library readable for the cache
+      - name: Make Library readable for the cache (and free disk for the cache archive)
         if: always() && !cancelled()
-        run: sudo chown -R "$(id -u):$(id -g)" Library || true
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" Library || true
+          # The cache tarball needs several GB; the Unity image and build outputs are no longer needed.
+          sudo rm -rf build out Library/Bee/artifacts Library/il2cpp_cache Temp || true
+          docker system prune -af >/dev/null 2>&1 || true
+          df -h . | tail -1
       - uses: actions/cache/save@v6
         if: always() && !cancelled()
+        continue-on-error: true   # a cache that cannot be saved must not fail a good APK
         with:
           path: Library
           key: Library-Android-${{ hashFiles('Assets/**', 'Packages/**', 'ProjectSettings/**') }}-${{ github.run_id }}
