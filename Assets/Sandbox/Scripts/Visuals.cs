@@ -33,6 +33,21 @@ public static class Visuals {
         return m;
     }
 
+    // GameObject.CreatePrimitive plus a guaranteed collider of the matching type. Referencing the collider
+    // types here also keeps them from being stripped from the player (see Assets/link.xml).
+    public static GameObject Primitive(PrimitiveType type) {
+        var go = GameObject.CreatePrimitive(type);
+        if (!go.GetComponent<Collider>()) {
+            switch (type) {
+                case PrimitiveType.Sphere: go.AddComponent<SphereCollider>(); break;
+                case PrimitiveType.Capsule: case PrimitiveType.Cylinder: go.AddComponent<CapsuleCollider>(); break;
+                case PrimitiveType.Cube: go.AddComponent<BoxCollider>(); break;
+                default: go.AddComponent<MeshCollider>(); break;
+            }
+        }
+        return go;
+    }
+
     public static void Paint(GameObject go, Color c, bool isLit = true) {
         var r = go.GetComponent<Renderer>(); if (r) r.sharedMaterial = isLit ? Lit(c) : Unlit(c);
     }

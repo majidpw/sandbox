@@ -12,7 +12,7 @@ public static class PropFactory {
     }
 
     static GameObject Part(PrimitiveType type, Transform parent, Vector3 pos, Vector3 scale, Color color, Quaternion? rot = null) {
-        var go = GameObject.CreatePrimitive(type);
+        var go = Visuals.Primitive(type);
         go.transform.SetParent(parent, false); go.transform.localPosition = pos; go.transform.localScale = scale;
         go.transform.localRotation = rot ?? Quaternion.identity;
         go.GetComponent<Renderer>().sharedMaterial = Mat(color);

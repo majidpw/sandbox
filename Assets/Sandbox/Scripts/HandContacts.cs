@@ -56,7 +56,7 @@ public sealed class HandContacts : MonoBehaviour {
         ray = r.AddComponent<LineRenderer>(); ray.positionCount = 2; ray.useWorldSpace = true;
         ray.startWidth = .004f; ray.endWidth = .0015f; ray.sharedMaterial = Visuals.Unlit(Color.white);
         ray.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; ray.receiveShadows = false; ray.enabled = false;
-        var dot = GameObject.CreatePrimitive(PrimitiveType.Sphere); dot.name = "Pointer dot"; Destroy(dot.GetComponent<Collider>());
+        var dot = Visuals.Primitive(PrimitiveType.Sphere); dot.name = "Pointer dot"; Destroy(dot.GetComponent<Collider>());
         dot.transform.SetParent(transform, false); dot.transform.localScale = Vector3.one * .012f; Visuals.Paint(dot, color, false);
         rayDot = dot.transform; dot.SetActive(false);
     }
@@ -96,7 +96,7 @@ public sealed class HandContacts : MonoBehaviour {
     }
 
     void AddProxy(PrimitiveType type, int segment, int joint, Color color) {
-        var go = GameObject.CreatePrimitive(type);
+        var go = Visuals.Primitive(type);
         go.name = (left ? "L " : "R ") + (segment >= 0 ? "phalanx " + segment : joints[joint].ToString());
         go.transform.SetParent(transform, false); go.layer = HandLayer;
         float r = segment >= 0 ? PhalanxRadius : joint == 0 ? PalmRadius : TipRadius;

@@ -8,7 +8,7 @@ public sealed class MoveHandle : MonoBehaviour {
     Transform target; Grabbable grab; System.Func<float> floor; float yawOffset; bool wasHeld;
 
     public static MoveHandle Create(Transform character, System.Func<float> floorY) {
-        var go = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        var go = Visuals.Primitive(PrimitiveType.Cylinder);
         go.name = "Move handle";
         go.transform.localScale = new Vector3(.32f, .006f, .32f);
         Visuals.Paint(go, new Color(.3f, .8f, 1f, 1f), false);
