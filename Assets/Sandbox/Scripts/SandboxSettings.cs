@@ -30,8 +30,9 @@ public static class SandboxSettings {
     public const float MinScale = .85f, MaxScale = 1.15f;
     public static bool PropsStay { get => B("props_stay", true); set => B("props_stay", value, true); }
     public static bool IdleLife { get => B("idle_life", true); set => B("idle_life", value, true); }
+    public static bool RealisticSkin { get => B("realistic_skin", true); set => B("realistic_skin", value, true); }
     public static bool AutoResolution { get => B("auto_res", true); set => B("auto_res", value, true); }
-    public static float Foveation { get => F("foveation", .5f); set => F("foveation", Mathf.Clamp01(value), true); }
+    public static float Foveation { get => F("foveation", .25f); set => F("foveation", Mathf.Clamp01(value), true); }
     public static float CharacterScale { get => F("char_scale", 1f); set => F("char_scale", Mathf.Clamp(value, MinScale, MaxScale), true); }
     // Calibrated floor height in tracking space (metres); NaN = not calibrated (use tracking floor y=0).
     public static float FloorHeight { get => F("floor_y", float.NaN); set => F("floor_y", value, true); }

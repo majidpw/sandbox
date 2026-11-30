@@ -44,7 +44,7 @@ namespace UnityEngine.InputSystem.XR {
   public InputActionProperty positionInput {get;set;} public InputActionProperty rotationInput {get;set;} }
 }
 namespace GLTFast {
- public class ImportSettings {}
+ public class ImportSettings { public bool GenerateMipMaps; public int AnisotropicFilterLevel; }
  public class GltfImport : IDisposable {
   public async Task<bool> LoadGltfBinary(byte[] bytes, Uri uri = null, ImportSettings importSettings = null, CancellationToken cancellationToken = default){ await Task.Yield(); return true; }
   public async Task<bool> InstantiateMainSceneAsync(Transform parent, CancellationToken cancellationToken = default){ await Task.Yield(); return true; }

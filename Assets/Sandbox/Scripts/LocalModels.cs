@@ -15,6 +15,8 @@ public sealed class LocalModels : MonoBehaviour {
     public string CurrentPath {get;private set;}
     readonly System.Collections.Generic.List<GltfImport> attachmentImporters=new System.Collections.Generic.List<GltfImport>();
     public string[] ListIn(string folder)=>Glbs(folder);
+    // Mipmaps + anisotropic filtering: without them skin/cloth textures shimmer and alias in VR.
+    static readonly ImportSettings Import=new ImportSettings{GenerateMipMaps=true,AnisotropicFilterLevel=8};
     public GameObject Current {get;private set;}
     GltfImport importer;
     public bool Busy {get;private set;}
@@ -49,9 +51,10 @@ public sealed class LocalModels : MonoBehaviour {
         if(Busy)return "Import in progress"; Busy=true; GltfImport next=null;GameObject candidate=null;
         try{
             var data=ReadValidated(path,Folder);
-            next=new GltfImport(); if(!await next.LoadGltfBinary(data))throw new InvalidDataException("glTFast could not read the file");
+            next=new GltfImport(); if(!await next.LoadGltfBinary(data,null,Import))throw new InvalidDataException("glTFast could not read the file");
             candidate=new GameObject(Path.GetFileNameWithoutExtension(path));candidate.transform.SetPositionAndRotation(position,rotation);candidate.transform.localScale=Vector3.one*Mathf.Clamp(scale,SandboxSettings.MinScale,SandboxSettings.MaxScale);
             if(!await next.InstantiateMainSceneAsync(candidate.transform))throw new InvalidDataException("Scene instantiation failed");
+            int skinMats=SkinShading.Apply(candidate);
             var rs=candidate.GetComponentsInChildren<Renderer>(); if(rs.Length==0)throw new InvalidDataException("No renderers in imported scene");
             Bounds b=rs[0].bounds;foreach(var r in rs)b.Encapsulate(r.bounds);
             if(b.size.y<.001f||b.size.y>10)throw new InvalidDataException("Unexpected model scale; export in metres");
@@ -62,6 +65,10 @@ public sealed class LocalModels : MonoBehaviour {
             bool overBudget=tris>SandboxSettings.MaxImportTriangles;
             if(overBudget)note=$"{tris} triangles exceeds the {SandboxSettings.MaxImportTriangles} mobile budget: static display only.";
             else if(mode!=PhysicsMode.Static)RigPhysics.TryAttach(candidate,out note,mode);
+            var rig=candidate.GetComponent<RagdollController>();
+            if(rig){float minY=float.MaxValue;foreach(var col in candidate.GetComponentsInChildren<Collider>())minY=Mathf.Min(minY,col.bounds.min.y);
+                if(minY<position.y+.005f)rig.Lift(position.y+.005f-minY);}
+            if(skinMats>0)note+=$"\nRealistic skin shading on {skinMats} material(s).";
             int springs=0;
             if(!overBudget){
                 var ragdoll=candidate.GetComponent<RagdollController>();
@@ -89,7 +96,7 @@ public sealed class LocalModels : MonoBehaviour {
         Busy=true;GltfImport next=null;GameObject garment=null;
         try{
             var data=ReadValidated(path,kind=="hair"?HairFolder:OutfitFolder);
-            next=new GltfImport();if(!await next.LoadGltfBinary(data))throw new InvalidDataException("glTFast could not read the file");
+            next=new GltfImport();if(!await next.LoadGltfBinary(data,null,Import))throw new InvalidDataException("glTFast could not read the file");
             garment=new GameObject(Path.GetFileNameWithoutExtension(path));
             garment.transform.SetPositionAndRotation(Current.transform.position,Current.transform.rotation);garment.transform.localScale=Current.transform.localScale;
             if(!await next.InstantiateMainSceneAsync(garment.transform))throw new InvalidDataException("Scene instantiation failed");

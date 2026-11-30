@@ -24,7 +24,7 @@ public sealed class PerformanceGovernor : MonoBehaviour {
     }
 
     void SetScale(float s) {
-        s = Mathf.Clamp(s, .7f, 1f);
+        s = Mathf.Clamp(s, .8f, 1f);   // below 80% the image turns visibly soft
         if (Mathf.Approximately(s, Scale)) return;
         Scale = s; XRSettings.renderViewportScale = s;
     }

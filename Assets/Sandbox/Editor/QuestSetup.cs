@@ -31,7 +31,7 @@ public static class QuestSetup {
     };
     static readonly string[] OptionalFeatures = { "MetaQuestTouchPlusControllerProfile", "HandInteractionProfile", "ARPlaneFeature" };  // planes: room calibration
     // Specular-glossiness is a deprecated glTF extension; converter and samples use metallic-roughness.
-    static readonly string[] GltfShaders = { "glTF/PbrMetallicRoughness", "glTF/Unlit", "Sprites/Default" };  // Sprites/Default: overlay compositing
+    static readonly string[] GltfShaders = { "glTF/PbrMetallicRoughness", "glTF/Unlit", "Sprites/Default", "QuestSandbox/Skin" };  // Skin: realistic skin on converted characters  // Sprites/Default: overlay compositing
     static readonly string[] DroppedShaders = { "glTF/PbrSpecularGlossiness" };
     public const string Defines = "GLTFAST_KEEP_MESH_DATA;GLTFAST_SAFE";
 
@@ -139,6 +139,8 @@ public static class QuestSetup {
         foreach (var name in GltfShaders) {
             var shader = Shader.Find(name);
             if (!shader) throw new BuildFailedException("glTFast shader missing: " + name);
+            // A shader with compile errors renders magenta on the headset; stop the build instead.
+            if (ShaderUtil.ShaderHasError(shader)) throw new BuildFailedException("Shader has compile errors: " + name);
             if (current.Contains(shader)) continue;
             list.InsertArrayElementAtIndex(list.arraySize);
             list.GetArrayElementAtIndex(list.arraySize - 1).objectReferenceValue = shader;

@@ -81,6 +81,14 @@ public sealed class RagdollController : MonoBehaviour {
     }
     Vector3 pendingMove; float pendingYaw;
 
+    // Lifts the whole rig right after creation (before the first physics step) so no fitted capsule
+    // starts inside the floor: depenetration from the floor made characters jump on load.
+    public void Lift(float dy) {
+        if (dy <= 0) return;
+        transform.position += Vector3.up * dy; anchorPos += Vector3.up * dy;
+        Physics.SyncTransforms();
+    }
+
     void ApplyPendingMove() {
         if (pendingMove == Vector3.zero && Mathf.Abs(pendingYaw) < 1e-4f) return;
         var pivot = bodies[0].position;

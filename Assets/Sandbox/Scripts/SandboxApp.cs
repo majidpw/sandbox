@@ -21,6 +21,8 @@ public sealed class SandboxApp:MonoBehaviour {
 
     void Start(){
         Application.targetFrameRate=SandboxSettings.TargetFrameRate;Time.fixedDeltaTime=1f/SandboxSettings.TargetFrameRate;QualitySettings.vSyncCount=0;
+        // 4x MSAA (edges) and forced anisotropic filtering (textures at an angle): the largest visual gains in VR.
+        QualitySettings.antiAliasing=4;QualitySettings.anisotropicFiltering=AnisotropicFiltering.ForceEnable;
         var root=new GameObject("XR Origin");var offset=new GameObject("Tracking Space");offset.transform.SetParent(root.transform,false);trackingSpace=offset.transform;
         var eye=new GameObject("Main Camera");eye.tag="MainCamera";eye.transform.SetParent(trackingSpace,false);eye.transform.localPosition=new Vector3(0,1.65f,0);
         cam=eye.AddComponent<Camera>();cam.nearClipPlane=.03f;cam.farClipPlane=40;cam.clearFlags=CameraClearFlags.SolidColor;cam.backgroundColor=Color.clear;eye.AddComponent<AudioListener>();
@@ -132,7 +134,9 @@ public sealed class SandboxApp:MonoBehaviour {
             MakeButton("Next pose",-.21f,-.42f,NextPose);MakeButton("Rest pose",.21f,-.42f,()=>{poseName="Rest";Direct(c=>c.Neutral());});
             MakeButton("Lighting preset",-.21f,-.545f,()=>message=lighting.NextPreset());MakeButton("Shadows",.21f,-.545f,()=>message=lighting.ToggleShadows());
             MakeButton("Light -",-.21f,-.67f,()=>message=lighting.Brighter(-.15f));MakeButton("Light +",.21f,-.67f,()=>message=lighting.Brighter(.15f));
-            MakeButton("Light follows me",-.21f,-.795f,()=>message=lighting.ToggleFollow());MakeButton("Main menu",.21f,-.795f,()=>SwitchPage(Page.Main));
+            MakeButton("Light follows me",-.21f,-.795f,()=>message=lighting.ToggleFollow());
+            MakeButton("Realistic skin",.21f,-.795f,()=>{SandboxSettings.RealisticSkin=!SandboxSettings.RealisticSkin;message="Realistic skin shading "+(SandboxSettings.RealisticSkin?"ON":"OFF")+" (applies on the next load).";});
+            MakeButton("Main menu",0,-.92f,()=>SwitchPage(Page.Main));
             break;
         case Page.Appearance:
             MakeButton("Next outfit",-.21f,.08f,()=>CycleAttachment("outfit",1));MakeButton("Next hair",.21f,.08f,()=>CycleAttachment("hair",1));
