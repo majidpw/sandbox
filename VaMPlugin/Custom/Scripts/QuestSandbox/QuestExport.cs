@@ -25,7 +25,7 @@ namespace QuestSandbox
 {
     public class QuestExport : MVRScript
     {
-        const string Version = "1.1";
+        const string Version = "1.2";
         const string OutRoot = "Saves/QuestExport";
         JSONStorableString status;
         JSONStorableFloat textureSize;
@@ -228,19 +228,30 @@ namespace QuestSandbox
     class AutoWorker
     {
         public const string Folder = "Saves/QuestExport/auto";
-        readonly MVRScript host; float nextPoll, nextBeat; bool busy;
+        readonly MVRScript host; float nextPoll, nextBeat; bool busy, beat;
+        readonly HashSet<string> handled = new HashSet<string>();
         public AutoWorker(MVRScript script) { host = script; FileManagerSecure.CreateDirectory(Folder); }
 
         public void Tick()
         {
-            if (Time.unscaledTime > nextBeat) { nextBeat = Time.unscaledTime + 2f; FileManagerSecure.WriteAllText(Folder + "/alive.txt", System.DateTime.UtcNow.ToString("o")); }
+            // VaM asks the user to confirm every overwrite/delete of an existing file. The worker therefore
+            // only creates files: the heartbeat once (the converter deletes it before starting VaM) and
+            // never deletes request.json (handled ids are remembered; the converter replaces the file).
+            if (!beat && Time.unscaledTime > nextBeat)
+            {
+                nextBeat = Time.unscaledTime + 2f;
+                if (!FileManagerSecure.FileExists(Folder + "/alive.txt")) FileManagerSecure.WriteAllText(Folder + "/alive.txt", System.DateTime.UtcNow.ToString("o"));
+                beat = true;
+            }
             if (busy || Time.unscaledTime < nextPoll) return;
             nextPoll = Time.unscaledTime + 1f;
             string req = Folder + "/request.json";
             if (!FileManagerSecure.FileExists(req)) return;
             busy = true;
             JSONNode r = JSON.Parse(FileManagerSecure.ReadAllText(req));
-            FileManagerSecure.DeleteFile(req);
+            string rid = r != null ? (string)r["id"] : null;
+            if (r == null || string.IsNullOrEmpty(rid) || handled.Contains(rid)) { busy = false; return; }
+            handled.Add(rid);
             host.StartCoroutine(Run(r));
         }
 
