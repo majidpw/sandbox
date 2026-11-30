@@ -8,7 +8,7 @@ The AI never invents assets: every id it returns is checked against the scanned 
 anything unknown is dropped. Backends: the Claude API (user's own API key) or a local model server
 on the PC (Ollama, or any server with an OpenAI-style /v1/chat/completions endpoint such as LM Studio).
 """
-import json, pathlib, re, urllib.request
+import json, pathlib, re, urllib.error, urllib.request
 from dataclasses import dataclass, field
 
 from .vamfs import VaMFileSystem, parse_var_name
@@ -216,6 +216,39 @@ def plan_with_claude(description, cat, api_key=None, model=DEFAULT_CLAUDE_MODEL,
     return _json(text)
 
 
+def _post_local(endpoint, body, timeout, url, model):
+    """POST to a local AI server. On HTTP 400 the request is retried without options some models or
+    server versions reject (Ollama: 'think' on models without a thinking mode, JSON-schema 'format'
+    on older versions -> plain JSON mode); the server's own error text is shown if all attempts fail."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # local network: never via a proxy
+    attempts = [dict(body)]
+    if 'think' in body:
+        attempts.append({k: v for k, v in body.items() if k != 'think'})
+    if isinstance(body.get('format'), dict):
+        attempts.append({**{k: v for k, v in body.items() if k != 'think'}, 'format': 'json'})
+    if 'response_format' in body:
+        attempts.append({**body, 'response_format': {'type': 'json_object'}})
+    last = ''
+    for b in attempts:
+        req = urllib.request.Request(endpoint, data=json.dumps(b).encode(), headers={'Content-Type': 'application/json'})
+        try:
+            with opener.open(req, timeout=timeout) as r:
+                return json.loads(r.read().decode('utf-8'))
+        except urllib.error.HTTPError as e:
+            try:
+                detail = json.loads(e.read().decode('utf-8', 'replace')).get('error', '')
+            except Exception:
+                detail = ''
+            last = f'HTTP {e.code}' + (f': {detail}' if detail else '')
+            if e.code == 404 and 'model' in str(detail).lower():
+                raise CreatorError(f'Model "{model}" is not installed in Ollama ({detail}). Run: ollama pull {model} - or pick a name from "ollama list".')
+            if e.code != 400:
+                break
+        except Exception as e:
+            raise CreatorError(f'Local AI server at {url} did not answer ({e}). Is Ollama / LM Studio running with model "{model}"?')
+    raise CreatorError(f'Local AI server at {url} rejected the request ({last}). Model: "{model}".')
+
+
 def plan_with_local(description, cat, url=DEFAULT_LOCAL_URL, model='llama3.1', timeout=600, image=None):
     """Ollama (/api/chat) or an OpenAI-style local server (URL ending in /v1)."""
     url = url.rstrip('/')
@@ -236,13 +269,7 @@ def plan_with_local(description, cat, url=DEFAULT_LOCAL_URL, model='llama3.1', t
         endpoint = url + '/api/chat'
         if image:   # Ollama vision models (e.g. qwen3-vl, llava) take base64 images on the message
             msgs[1]['images'] = [image[0]]
-    req = urllib.request.Request(endpoint, data=json.dumps(body).encode(), headers={'Content-Type': 'application/json'})
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # local network: never via a proxy
-    try:
-        with opener.open(req, timeout=timeout) as r:
-            data = json.loads(r.read().decode('utf-8'))
-    except Exception as e:
-        raise CreatorError(f'Local AI server at {url} did not answer ({e}). Is Ollama / LM Studio running with model "{model}"?')
+    data = _post_local(endpoint, body, timeout, url, model)
     text = data['choices'][0]['message']['content'] if 'choices' in data else (data.get('message') or {}).get('content', '')
     text = re.sub(r'(?s)<think>.*?</think>', '', text or '').strip()   # some servers still return thinking inline
     return _json(text)
@@ -320,12 +347,7 @@ def chat_json(slot, system, text, images, schema, api_key=None, timeout=600):
         msgs[1]['images'] = [b for b, _ in images]
         body = {'model': model, 'messages': msgs, 'format': schema, 'stream': False, 'think': False, 'options': {'temperature': .3, 'num_ctx': 16384}}
         endpoint = url + '/api/chat'
-    req = urllib.request.Request(endpoint, data=json.dumps(body).encode(), headers={'Content-Type': 'application/json'})
-    try:
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=timeout) as r:
-            data = json.loads(r.read().decode('utf-8'))
-    except Exception as e:
-        raise CreatorError(f'AI server at {url} did not answer ({e}).')
+    data = _post_local(endpoint, body, timeout, url, model)
     out = data['choices'][0]['message']['content'] if 'choices' in data else (data.get('message') or {}).get('content', '')
     return _json(re.sub(r'(?s)<think>.*?</think>', '', out or '').strip())
 

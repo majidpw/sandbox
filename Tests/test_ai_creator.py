@@ -88,6 +88,27 @@ class AICreatorTest(unittest.TestCase):
         with self.assertRaises(ai.CreatorError):
             ai.plan_with_local('x', self.cat, url='http://127.0.0.1:9', model='m', timeout=2)
 
+    def test_local_server_400_retries_without_think(self):
+        plan = json.dumps(self.raw_plan()); bodies = []
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers['Content-Length']))); bodies.append(body)
+                if 'think' in body:     # like Ollama for a model without a thinking mode
+                    data = json.dumps({'error': '"huihui_ai/qwen3-vl" does not support thinking'}).encode(); self.send_response(400)
+                else:
+                    data = json.dumps({'message': {'content': plan}}).encode(); self.send_response(200)
+                self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data)
+
+            def log_message(self, *a):
+                pass
+        srv = http.server.HTTPServer(('127.0.0.1', 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            got = ai.plan_with_local('x', self.cat, url=f'http://127.0.0.1:{srv.server_port}', model='m', image=('QUJD', 'image/jpeg'))
+            self.assertEqual(got['name'], 'Test Runner!'); self.assertEqual(len(bodies), 2); self.assertNotIn('think', bodies[1])
+        finally:
+            srv.shutdown()
+
     def test_end_to_end_with_stub_ai(self):
         launcher = lambda cmd, cwd: subprocess.Popen([sys.executable, str(ROOT / 'Tests' / 'fake_vam.py'), str(self.root), str(self.sample / 'SampleCharacter.qsx.json'), 'ok'])
         opts = pipeline.Options(vam_root=str(self.root), weights='envelope', previews=False)
