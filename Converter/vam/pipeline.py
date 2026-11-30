@@ -23,7 +23,7 @@ from .morphs import load_morph, read_vmb, read_vmi, resolve_values, apply_morphs
 from .vamfs import VaMFileSystem, ResolveError
 
 HERE = pathlib.Path(getattr(sys, '_MEIPASS', pathlib.Path(__file__).resolve().parent.parent))
-CONVERTER_VERSION = '0.7.4'
+CONVERTER_VERSION = '0.7.5'
 QUEST_TRIANGLE_BUDGET = 300000
 MORPH_LIMIT = {'quest': 16, 'high': 64}
 
@@ -342,7 +342,18 @@ def run_blender_weights(vertices, triangles, bones, blender):
     wtris = wtris[(wtris[:, 0] != wtris[:, 1]) & (wtris[:, 1] != wtris[:, 2]) & (wtris[:, 0] != wtris[:, 2])]
     _, keep = np.unique(np.sort(wtris, 1), axis=0, return_index=True)
     wtris = wtris[np.sort(keep)]
-    j, w, _ = _blender_bone_heat(wverts, wtris, bones, blender)
+    # Only the main skin surface goes to Blender: the VaM body also holds ~56 small closed parts
+    # (eyeballs, teeth, tongue, lashes, nails, inner mouth) and with them bone-heat fails for the
+    # WHOLE body (real VaM body: 0 -> 19812 of 19812 skin vertices weighted). The small parts are
+    # left unweighted here and get anatomical weights + the eye rule in the pipeline.
+    comp = wt.components(n_weld, wtris)
+    main = np.bincount(comp).argmax()
+    on = comp == main
+    sub = -np.ones(n_weld, np.int64); sub[on] = np.arange(on.sum())
+    stris = sub[wtris[on[wtris].all(1)]]
+    sj, sw, _ = _blender_bone_heat(wverts[on], stris, bones, blender)
+    j = np.zeros((n_weld, 4), np.int64); w = np.zeros((n_weld, 4), np.float32)
+    j[on], w[on] = sj, sw
     j, w = j[ids], w[ids]
     return j, w, int((w.sum(1) < 0.5).sum())
 
@@ -455,12 +466,12 @@ def _convert(path, out, opts, log, report):
                 bj, bw, unweighted = run_blender_weights(body.vertices, body_tris, ch.bones, blender)
                 n = len(body.vertices)
                 body.weight_source = ('anatomical (Blender bone-heat found no solution)' if unweighted >= n else
-                                      f'blender bone-heat ({n - unweighted}/{n} vertices) + anatomical fallback' if unweighted else 'blender bone-heat')
+                                      f'blender bone-heat (skin: {n - unweighted}/{n} vertices) + anatomical for small parts' if unweighted else 'blender bone-heat')
                 if unweighted:
                     ej, ew = wt.anatomical_weights(body.vertices, body_tris, ch.bones)
                     miss = bw.sum(1) < 0.5
                     bj[miss], bw[miss] = ej[miss], ew[miss]
-                    report['warnings'].append(f'{unweighted} body vertices got anatomical weights (bone-heat found no solution there).')
+                    report['warnings'].append(f'{unweighted} vertices of small separate body parts (eyes, teeth, tongue, lashes, nails) got anatomical weights; the skin uses Blender bone-heat.')
             except Exception as e:
                 report['warnings'].append(str(e)); bj = None
         elif opts.weights == 'blender':

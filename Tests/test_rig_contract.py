@@ -50,6 +50,11 @@ class RigContract(unittest.TestCase):
         used = set(int(x) for x in j[w > 0])
         self.assertTrue(all(deform[u] or bones[u].name == 'lEye' for u in used), used)
 
+    def test_components(self):
+        labels = wt.components(7, np.array([[0, 1, 2], [2, 3, 0], [4, 5, 6]]))
+        self.assertEqual(len(set(labels[:4])), 1); self.assertEqual(len(set(labels[4:])), 1)
+        self.assertNotEqual(labels[0], labels[4])
+
     def test_weld_ids_join_seam_duplicates(self):
         ids = wt.weld_ids(np.array([[0, 0, 0], [1, 0, 0], [0, 0, 0]], float))
         self.assertEqual(ids[0], ids[2]); self.assertNotEqual(ids[0], ids[1])

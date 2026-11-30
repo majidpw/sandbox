@@ -259,6 +259,27 @@ def weld_ids(vertices, cell=1e-5):
     return inv.ravel()
 
 
+def components(n, triangles):
+    """Connected-component label (0..k-1) of each of n vertices over the triangles (union-find)."""
+    par = np.arange(n)
+    def find(x):
+        root = x
+        while par[root] != root:
+            root = par[root]
+        while par[x] != root:
+            par[x], x = root, par[x]
+        return root
+    for a, b, c in np.asarray(triangles, np.int64).reshape(-1, 3):
+        ra, rb, rc = find(a), find(b), find(c)
+        if ra != rb: par[ra] = rb
+        rc2 = find(c)
+        rb2 = find(b)
+        if rc2 != rb2: par[rc2] = rb2
+    roots = np.array([find(i) for i in range(n)])
+    _, labels = np.unique(roots, return_inverse=True)
+    return labels.ravel()
+
+
 def apply_rig_contract(vertices, joints, weights, bones, keep_eyes=True):
     """Moves every weight on a non-deform bone to its nearest deform ancestor (eyes -> head,
     breast/glute helpers -> chest/pelvis, hair -> head ...). With keep_eyes, eyeball vertices
