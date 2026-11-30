@@ -78,6 +78,7 @@ class AICreatorTest(unittest.TestCase):
             base = f'http://127.0.0.1:{srv.server_port}'
             self.assertEqual(ai.plan_with_local('runner', self.cat, url=base, model='m')['name'], 'Test Runner!')
             self.assertEqual(seen[-1][0], '/api/chat'); self.assertEqual(seen[-1][1]['format'], ai.PLAN_SCHEMA)
+            self.assertGreaterEqual(seen[-1][1]['options']['num_ctx'], 16384); self.assertFalse(seen[-1][1]['think'])
             ai.plan_with_local('runner', self.cat, url=base + '/v1', model='m')
             self.assertEqual(seen[-1][0], '/v1/chat/completions'); self.assertIn('response_format', seen[-1][1])
         finally:

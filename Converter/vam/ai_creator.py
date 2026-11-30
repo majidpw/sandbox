@@ -193,7 +193,10 @@ def plan_with_local(description, cat, url=DEFAULT_LOCAL_URL, model='llama3.1', t
                 'response_format': {'type': 'json_schema', 'json_schema': {'name': 'character_plan', 'schema': PLAN_SCHEMA}}}
         endpoint = url + '/chat/completions'
     else:
-        body = {'model': model, 'messages': msgs, 'format': PLAN_SCHEMA, 'stream': False, 'options': {'temperature': 0.4}}
+        # num_ctx: Ollama's default context (2-4k tokens) silently truncates the parts catalog.
+        # think=False: Qwen3 / reasoning models answer directly (faster; no thinking text mixed into the JSON).
+        body = {'model': model, 'messages': msgs, 'format': PLAN_SCHEMA, 'stream': False, 'think': False,
+                'options': {'temperature': 0.4, 'num_ctx': 16384}}
         endpoint = url + '/api/chat'
     req = urllib.request.Request(endpoint, data=json.dumps(body).encode(), headers={'Content-Type': 'application/json'})
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # local network: never via a proxy
@@ -203,6 +206,7 @@ def plan_with_local(description, cat, url=DEFAULT_LOCAL_URL, model='llama3.1', t
     except Exception as e:
         raise CreatorError(f'Local AI server at {url} did not answer ({e}). Is Ollama / LM Studio running with model "{model}"?')
     text = data['choices'][0]['message']['content'] if 'choices' in data else (data.get('message') or {}).get('content', '')
+    text = re.sub(r'(?s)<think>.*?</think>', '', text or '').strip()   # some servers still return thinking inline
     return _json(text)
 
 
