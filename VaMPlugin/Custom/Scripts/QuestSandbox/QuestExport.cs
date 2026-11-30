@@ -118,6 +118,7 @@ namespace QuestSandbox
                 if (render.normals != null && render.normals.Length == render.vertexCount) m["normals"] = Floats(TransformDir(render.normals, toWorld));
                 var subs = new JSONArray();
                 var mats = VaMAccess.Materials(dm.Component);
+                if (kind == "body" && !VaMAccess.AnyMaterial(mats)) notes.Add("No render materials on body mesh " + dm.Component.name + ": " + VaMAccess.MaterialDiagnostics(dm.Component) + ". The model will be untextured.");
                 for (int s = 0; s < render.subMeshCount; s++)
                 {
                     var tri = render.GetTriangles(s);
@@ -305,6 +306,10 @@ namespace QuestSandbox
             float settle = Time.unscaledTime + (r["settle_seconds"] != null ? r["settle_seconds"].AsFloat : 8f);
             float giveUp = Time.unscaledTime + 300f;
             while (failure == null && (sc.isLoading || Time.unscaledTime < settle) && Time.unscaledTime < giveUp) yield return null;
+            // VaM creates the skin's render materials once the character has been drawn; wait for them
+            // (up to 60 s more) so the export is textured.
+            float matDeadline = Time.unscaledTime + 60f;
+            while (failure == null && person != null && !VaMAccess.HasBodyMaterials(person) && Time.unscaledTime < matDeadline) yield return null;
             // Phase 3: export.
             if (failure == null)
             {
@@ -363,6 +368,29 @@ namespace QuestSandbox
                     if (skin.dazMesh == m && Any(skin.GPUmaterials)) return skin.GPUmaterials;
             return m.materials;
         }
+        public static bool AnyMaterial(Material[] mats) { return Any(mats); }
+
+        public static bool HasBodyMaterials(Atom atom)
+        {
+            foreach (var dm in Meshes(atom))
+                if (Kind(dm.Component, atom) == "body" && Any(Materials(dm.Component))) return true;
+            return false;
+        }
+
+        // What the exporter saw, for the report when a body has no materials.
+        public static string MaterialDiagnostics(Component c)
+        {
+            var m = c as DAZMesh;
+            if (m == null) return "not a DAZMesh";
+            int skins = 0, gpu = 0;
+            var atom = m.GetComponentInParent<Atom>();
+            if (atom != null)
+                foreach (var skin in atom.GetComponentsInChildren<DAZSkinV2>(true))
+                    if (skin.dazMesh == m) { skins++; if (Any(skin.GPUmaterials)) gpu++; }
+            return "skins=" + skins + ", skins with GPU materials=" + gpu + ", mesh materials=" + (m.materials == null ? "null" : m.materials.Length.ToString())
+                  ;
+        }
+
         static bool Any(Material[] mats)
         {
             if (mats == null) return false;

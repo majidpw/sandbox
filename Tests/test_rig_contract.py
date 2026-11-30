@@ -60,6 +60,35 @@ class RigContract(unittest.TestCase):
         self.assertIn(f'public const int RigContract={wt.RIG_CONTRACT};', src)
 
 
+class BlenderWeights(unittest.TestCase):
+    """Real Blender bone-heat through the converter (on Windows this caught the out.npz file lock that
+    made every Blender run fall back to anatomical weights)."""
+    def test_bone_heat_round_trip(self):
+        import convert
+        blender = convert.find_blender()
+        if not blender:
+            self.skipTest('Blender not installed')
+        from vam import pipeline
+        # closed cylinder along +y, two bones
+        ring, rows = 12, 8
+        ang = np.linspace(0, 2 * np.pi, ring, endpoint=False)
+        v = np.array([[.05 * np.cos(a), y, .05 * np.sin(a)] for y in np.linspace(0, .6, rows) for a in ang])
+        v = np.vstack([v, [[0, 0, 0], [0, .6, 0]]])
+        tris = []
+        for r in range(rows - 1):
+            for k in range(ring):
+                a, b, c, d = r * ring + k, r * ring + (k + 1) % ring, (r + 1) * ring + k, (r + 1) * ring + (k + 1) % ring
+                tris += [[a, c, b], [b, c, d]]
+        bot, top = len(v) - 2, len(v) - 1
+        for k in range(ring):
+            tris += [[bot, k, (k + 1) % ring], [top, (rows - 1) * ring + (k + 1) % ring, (rows - 1) * ring + k]]
+        bones = [B('lThigh', -1, (0, 0, 0)), B('lShin', 0, (0, .3, 0))]
+        j, w, unweighted = pipeline.run_blender_weights(v.astype(np.float32), np.array(tris), bones, blender)
+        self.assertEqual(j.shape, (len(v), 4))
+        self.assertLess(unweighted, len(v))
+        np.testing.assert_allclose(w[w.sum(1) > 0].sum(1), 1, atol=1e-4)
+
+
 class SkinTone(unittest.TestCase):
     def test_regions_match_torso(self):
         from PIL import Image

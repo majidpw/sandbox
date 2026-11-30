@@ -23,7 +23,7 @@ from .morphs import load_morph, read_vmb, read_vmi, resolve_values, apply_morphs
 from .vamfs import VaMFileSystem, ResolveError
 
 HERE = pathlib.Path(getattr(sys, '_MEIPASS', pathlib.Path(__file__).resolve().parent.parent))
-CONVERTER_VERSION = '0.7.1'
+CONVERTER_VERSION = '0.7.2'
 QUEST_TRIANGLE_BUDGET = 300000
 MORPH_LIMIT = {'quest': 16, 'high': 64}
 
@@ -333,8 +333,8 @@ def run_blender_weights(vertices, triangles, bones, blender):
                            capture_output=True, text=True, errors='replace', timeout=1800)
         if r.returncode != 0 or not os.path.exists(out):
             raise RuntimeError('Blender bone-heat failed: ' + '\n'.join((r.stdout + r.stderr).splitlines()[-8:]))
-        z = np.load(out)
-        return z['joints'], z['weights'], int(z['unweighted'])
+        with np.load(out) as z:   # read fully and close before the temp folder is removed (Windows file lock)
+            return z['joints'].copy(), z['weights'].copy(), int(z['unweighted'])
 
 
 def convert(input_path, output_glb, opts=None):
@@ -585,8 +585,9 @@ def _convert(path, out, opts, log, report):
         wmats.append(wm); tex_report.append(entry)
     report['materials'] = tex_report
     if not tex_report:
-        report['warnings'].append('The export contains no materials or textures, so the model is untextured. Re-export with '
-                                  'QuestExport 1.1 or newer (reads the skin materials VaM renders with).')
+        report['warnings'].append('The VaM export contains no materials or textures, so the model is untextured (grey). '
+                                  'See "Exporter notes" for what the plugin found; usually VaM had not drawn the character yet. '
+                                  'Convert again (converter 0.7.2+ waits for the skin materials), keeping VaM\'s window open until it closes itself.')
     report['unsupported'].append('VaM skin shader features (subsurface scattering, specular/gloss maps, detail maps) are approximated with glTF metallic-roughness.')
 
     # ---- write

@@ -178,6 +178,6 @@ def _run_export(root, exe, req, say, launcher, timeout):
 def _launch(exe, root):
     kwargs = {'cwd': str(root)}
     if os.name == 'nt':
-        si = subprocess.STARTUPINFO(); si.dwFlags |= subprocess.STARTF_USESHOWWINDOW; si.wShowWindow = 7  # SW_SHOWMINNOACTIVE
+        si = subprocess.STARTUPINFO(); si.dwFlags |= subprocess.STARTF_USESHOWWINDOW; si.wShowWindow = 4  # SW_SHOWNOACTIVATE: visible (VaM must draw the character to create its skin materials) without taking focus
         kwargs['startupinfo'] = si
     return subprocess.Popen([str(exe), '-vrmode', 'None'], **kwargs)
