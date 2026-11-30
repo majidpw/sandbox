@@ -13,7 +13,7 @@ sys.path.insert(0, str(HERE))
 from glbcheck import check, LIMIT  # noqa: E402
 
 P = pathlib.Path
-VERSION = '0.7.2'
+VERSION = '0.7.3'
 MESH_INPUTS = ('.obj', '.fbx', '.gltf', '.glb')
 VAR_NAME = re.compile(r'^(?P<creator>[^.\\/]+)\.(?P<package>[^.\\/]+)\.(?P<version>\d+|latest|min\d+)$', re.I)
 

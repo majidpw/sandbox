@@ -87,6 +87,26 @@ class BlenderWeights(unittest.TestCase):
         self.assertEqual(j.shape, (len(v), 4))
         self.assertLess(unweighted, len(v))
         np.testing.assert_allclose(w[w.sum(1) > 0].sum(1), 1, atol=1e-4)
+        # VaM-style render mesh split at seams (here: every triangle has its own vertices) must still work.
+        tris = np.array(tris); soup = v[tris.ravel()].astype(np.float32); soup_tris = np.arange(len(soup)).reshape(-1, 3)
+        j2, w2, unweighted2 = pipeline.run_blender_weights(soup, soup_tris, bones, blender)
+        self.assertLess(unweighted2, len(soup) // 10, 'bone-heat failed on a seam-split mesh')
+
+
+class DuplicateBodies(unittest.TestCase):
+    def test_vam_merged_body_is_dropped(self):
+        from vam import pipeline
+        class M:
+            def __init__(s, name, v): s.name, s.kind, s.vertices = name, 'body', v
+        rng = np.random.default_rng(3)
+        body = M('body', rng.uniform(-.3, .3, (500, 3)))
+        graft = M('graft', rng.uniform(1, 1.1, (60, 3)))                     # a separate part, not on the body
+        merged = M('merged', np.vstack([body.vertices, graft.vertices]))     # VaM merged mesh = body + graft
+        class Ch: pass
+        ch = Ch(); ch.meshes = [body, graft, merged]
+        dropped = pipeline.drop_overlapping_body_meshes(ch, body)
+        self.assertEqual([m.name for m in ch.meshes], ['body', 'graft'])
+        self.assertEqual(len(dropped), 1)
 
 
 class SkinTone(unittest.TestCase):

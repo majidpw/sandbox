@@ -23,7 +23,7 @@ from .morphs import load_morph, read_vmb, read_vmi, resolve_values, apply_morphs
 from .vamfs import VaMFileSystem, ResolveError
 
 HERE = pathlib.Path(getattr(sys, '_MEIPASS', pathlib.Path(__file__).resolve().parent.parent))
-CONVERTER_VERSION = '0.7.2'
+CONVERTER_VERSION = '0.7.3'
 QUEST_TRIANGLE_BUDGET = 300000
 MORPH_LIMIT = {'quest': 16, 'high': 64}
 
@@ -310,19 +310,44 @@ def dedupe_materials(ch):
 def drop_overlapping_body_meshes(ch, body, tol=.004, share=.8):
     """VaM can export an extra body-part mesh lying exactly on the main body (same skin materials).
     Two surfaces in one place z-fight in the headset; such meshes are removed. Returns their names."""
-    others = [m for m in ch.meshes if m is not body and m.kind == 'body' and len(m.vertices) < len(body.vertices)]
+    others = [m for m in ch.meshes if m is not body and m.kind == 'body']
     if not others:
         return []
-    grid = wt.Grid(np.asarray(body.vertices, np.float64))
+    body_v = np.asarray(body.vertices, np.float64)
+    grid = wt.Grid(body_v)
     dropped = []
     for m in others:
-        _, dist = grid.knn(np.asarray(m.vertices, np.float64), 1)
-        if np.mean(dist[:, 0] < tol) >= share:
+        mv = np.asarray(m.vertices, np.float64)
+        if len(mv) < len(body_v):      # a smaller part lying on the body
+            _, dist = grid.knn(mv, 1)
+            dup = np.mean(dist[:, 0] < tol) >= share
+        else:                          # VaM's merged mesh (body + graft): contains the whole body again
+            _, dist = wt.Grid(mv).knn(body_v, 1)
+            dup = np.mean(dist[:, 0] < tol) >= share
+        if dup:
             ch.meshes.remove(m); dropped.append(f'{m.name} ({len(m.vertices)} vertices)')
     return dropped
 
 
 def run_blender_weights(vertices, triangles, bones, blender):
+    """Bone-heat on the WELDED surface: VaM's render mesh is split at every UV seam, which leaves
+    Blender many loose islands and makes bone-heat fail for the whole body. Vertices at the same
+    position are merged before Blender and the weights are copied back to every original vertex."""
+    vertices = np.asarray(vertices, np.float32)
+    ids = wt.weld_ids(vertices)
+    n_weld = int(ids.max()) + 1 if len(ids) else 0
+    first = np.full(n_weld, -1, np.int64); first[ids[::-1]] = np.arange(len(ids))[::-1]
+    wverts = vertices[first]
+    wtris = ids[np.asarray(triangles, np.int64).reshape(-1, 3)]
+    wtris = wtris[(wtris[:, 0] != wtris[:, 1]) & (wtris[:, 1] != wtris[:, 2]) & (wtris[:, 0] != wtris[:, 2])]
+    _, keep = np.unique(np.sort(wtris, 1), axis=0, return_index=True)
+    wtris = wtris[np.sort(keep)]
+    j, w, _ = _blender_bone_heat(wverts, wtris, bones, blender)
+    j, w = j[ids], w[ids]
+    return j, w, int((w.sum(1) < 0.5).sum())
+
+
+def _blender_bone_heat(vertices, triangles, bones, blender):
     heads, tails = wt.bone_segments(bones)
     with tempfile.TemporaryDirectory() as d:
         inp, out = os.path.join(d, 'in.npz'), os.path.join(d, 'out.npz')
