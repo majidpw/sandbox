@@ -55,6 +55,7 @@ class VaMTab(ttk.Frame):
         self.expr = tk.StringVar(value=s.get('expressions', ''))
         self.automatic = tk.BooleanVar(value=s.get('automatic', True)); self.download = tk.BooleanVar(value=s.get('download_deps', True))
         self.hub_consent = bool(s.get('hub_consent'))
+        self.proxy = tk.StringVar(value=s.get('proxy', ''))
         self.q = queue.Queue(); self.busy = False; self.photo = None; self.last = None
         self.columnconfigure(1, weight=1)
         drop = ttk.Label(self, text='Drop a VaM character here: QuestExport .qsx.json, .var, .vap or appearance .json' if dnd else
@@ -84,6 +85,9 @@ class VaMTab(ttk.Frame):
         auto_row = ttk.Frame(self); auto_row.grid(row=11, columnspan=3, sticky='w')
         ttk.Checkbutton(auto_row, text='Fully automatic for .var files (runs my VaM in the background)', variable=self.automatic).pack(side='left')
         ttk.Checkbutton(auto_row, text='Download missing dependencies from the VaM Hub', variable=self.download).pack(side='left', padx=12)
+        ttk.Label(auto_row, text='Proxy').pack(side='left', padx=(6, 2))
+        ttk.Entry(auto_row, textvariable=self.proxy, width=28).pack(side='left')
+        ttk.Label(auto_row, text='(optional, http://host:port)').pack(side='left', padx=4)
         bar = ttk.Frame(self); bar.grid(row=7, columnspan=3, sticky='w', pady=4)
         self.b_check = ttk.Button(bar, text='Check dependencies', command=self.check); self.b_check.pack(side='left', padx=(0, 8))
         self.b_convert = ttk.Button(bar, text='Convert', command=self.convert); self.b_convert.pack(side='left', padx=(0, 8))
@@ -135,7 +139,8 @@ class VaMTab(ttk.Frame):
 
     def remember(self):
         save_settings({'vam_root': self.vam.get(), 'base_qsx': self.base.get(), 'mode': self.mode.get(), 'texture_size': int(self.tex.get() or 0), 'expressions': self.expr.get(),
-                       'automatic': self.automatic.get(), 'download_deps': self.download.get(), 'hub_consent': self.hub_consent})
+                       'automatic': self.automatic.get(), 'download_deps': self.download.get(), 'hub_consent': self.hub_consent,
+                       'proxy': '' if '@' in self.proxy.get() else self.proxy.get().strip()})
 
     # ---- actions
     def background(self, fn):
@@ -178,8 +183,8 @@ class VaMTab(ttk.Frame):
                     '(and the age of consent where you live), that you have the legal right to access adult material, '
                     'and that you accept the Hub\'s terms and each package\'s license.\n\nDo you confirm?')
                 self.remember()
-            consent = self.hub_consent; download = self.download.get()
-            self.background(lambda: ('report', pipeline.auto_convert(src, dst, opts, hub_consent=consent, download_dependencies=download)))
+            consent = self.hub_consent; download = self.download.get(); proxy = self.proxy.get().strip() or None
+            self.background(lambda: ('report', pipeline.auto_convert(src, dst, opts, hub_consent=consent, download_dependencies=download, proxy=proxy)))
             return
         self.background(lambda: ('report', pipeline.convert(src, dst, opts)))
 

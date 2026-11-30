@@ -33,10 +33,40 @@ def parse_dependency(ref):
     return m.group('c'), m.group('p'), m.group('v').lower()
 
 
+def normalize_proxy(proxy):
+    """'' / None -> None; 'host:port' -> 'http://host:port'; validates scheme, host and port."""
+    proxy = (proxy or '').strip()
+    if not proxy:
+        return None
+    if '://' not in proxy:
+        proxy = 'http://' + proxy
+    from urllib.parse import urlsplit
+    u = urlsplit(proxy)
+    if u.scheme not in ('http', 'https') or not u.hostname:
+        raise HubError(f'Proxy must look like http://host:port (got {redact(proxy)})')
+    try:
+        u.port
+    except ValueError:
+        raise HubError(f'Proxy port is not a number: {redact(proxy)}')
+    return proxy
+
+
+def redact(proxy):
+    """Hides a password in proxy URLs for logs and reports."""
+    return re.sub(r'//([^:/@]+):[^@/]*@', r'//\1:***@', proxy or '')
+
+
 class HubClient:
-    def __init__(self, base_url=HUB, consent=False, timeout=60, user_agent='QuestSandbox-ModelConverter'):
+    def __init__(self, base_url=HUB, consent=False, timeout=60, user_agent='QuestSandbox-ModelConverter', proxy=None):
         self.base = base_url.rstrip('/'); self.consent = consent; self.timeout = timeout; self.ua = user_agent
         self.ctx = ssl.create_default_context()
+        # Optional HTTP(S) proxy, e.g. http://proxy.example:8080 or http://user:pass@host:port.
+        # Without one, the system/HTTPS_PROXY settings apply as usual.
+        self.proxy = normalize_proxy(proxy)
+        handlers = [urllib.request.HTTPSHandler(context=self.ctx)]
+        if self.proxy:
+            handlers.append(urllib.request.ProxyHandler({'http': self.proxy, 'https': self.proxy}))
+        self.opener = urllib.request.build_opener(*handlers)
         self.attempts = 4; self.backoff = 2.0
 
     def _request(self, url, data=None, headers=None):
@@ -48,12 +78,13 @@ class HubClient:
         # Retries network-level failures (connection reset/refused, timeouts); HTTP errors are not retried.
         for attempt in range(self.attempts):
             try:
-                return urllib.request.urlopen(req, timeout=self.timeout, context=self.ctx if url.startswith('https') else None)
+                return self.opener.open(req, timeout=self.timeout)
             except urllib.error.HTTPError:
                 raise
             except (urllib.error.URLError, ConnectionError, socket.timeout, TimeoutError) as e:
                 if attempt + 1 >= self.attempts:
-                    raise HubError(f'Cannot reach {self.base} after {self.attempts} attempts ({getattr(e, "reason", e)}). '
+                    via = f' via proxy {redact(self.proxy)}' if self.proxy else ''
+                    raise HubError(f'Cannot reach {self.base}{via} after {self.attempts} attempts ({getattr(e, "reason", e)}). '
                                    'A "connection reset/forcibly closed" error usually means the Hub is blocked on this network '
                                    '(ISP, firewall or antivirus web filter). Try a VPN, or download the missing packages in a browser '
                                    'from the Hub and put them in VaM\'s AddonPackages folder, then convert again.') from e

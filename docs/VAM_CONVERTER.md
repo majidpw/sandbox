@@ -92,3 +92,10 @@ Large characters can exceed the APK's 300k-triangle physics budget. In that case
 - **Shaders:** VaM skin shading (subsurface scattering, specular and gloss maps, detail maps) is approximated with glTF metallic-roughness on the Quest.
 - **Physics:** cloth and soft-body simulation and VaM physics settings are not converted. The APK uses its own bone-level motion.
 - **Path B:** built-in morphs, morph formulas that move joints (approximated), and clothing/hair geometry need path A.
+
+## Proxy for Hub downloads
+ModelConverter (VaM tab) has an optional **Proxy** field; the CLI has `vam-auto --proxy http://host:port`.
+Hub lookups and downloads then go through that HTTP(S) proxy (`host:port`, `http://host:port` or
+`http://user:password@host:port`). Empty = system proxy settings. A proxy containing a password is
+not saved to the settings file, and passwords are masked in reports. Use only a proxy you are
+permitted to use, in line with the law where you are.

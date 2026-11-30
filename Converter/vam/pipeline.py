@@ -650,7 +650,7 @@ def inspect_dependencies(path, vam_root=None):
             'summary': f"{s['morphs_nonzero']} active morphs ({s['custom_morphs']} custom), {len(s['clothing'])} clothing, {len(s['hair'])} hair, {s['texture_slots']} texture slots"}
 
 
-def auto_convert(var_path, output_glb, opts, hub_consent=False, download_dependencies=True, hub_client=None, launcher=None):
+def auto_convert(var_path, output_glb, opts, hub_consent=False, download_dependencies=True, hub_client=None, launcher=None, proxy=None):
     """One click: .var -> (download missing dependencies from the VaM Hub) -> automatic export in the
     user's VaM (background) -> Quest GLB. Returns the conversion report with 'auto' details merged in."""
     from . import hub as hubmod, auto
@@ -663,7 +663,9 @@ def auto_convert(var_path, output_glb, opts, hub_consent=False, download_depende
         fs = VaMFileSystem(opts.vam_root)
         if download_dependencies:
             log(0.02, 'Checking dependencies')
-            client = hub_client or hubmod.HubClient(consent=hub_consent)
+            client = hub_client or hubmod.HubClient(consent=hub_consent, proxy=proxy)
+            if getattr(client, 'proxy', None):
+                details['proxy'] = hubmod.redact(client.proxy)
             dep = hubmod.ensure_dependencies(var_path, fs, client, progress=lambda m, f: log(0.05, m))
             details['dependencies'] = dep
             if dep['missing'] and not hub_consent:
