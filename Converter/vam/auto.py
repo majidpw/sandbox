@@ -8,7 +8,7 @@
 4. Closes VaM and returns the exported .qsx.json path.
 Nothing is sent anywhere; VaM only loads packages already in the user's AddonPackages folder.
 """
-import json, os, pathlib, shutil, subprocess, sys, time, uuid, zipfile
+import json, os, pathlib, re, shutil, subprocess, sys, time, uuid, zipfile
 
 HERE = pathlib.Path(getattr(sys, '_MEIPASS', pathlib.Path(__file__).resolve().parent.parent))
 PLUGIN_VAR = 'QuestSandbox.QuestExport.5.var'
@@ -116,6 +116,28 @@ def export_with_vam(var_path, vam_root, preset=None, with_base=True, max_texture
         req['preset'] = f'{pkg}:/{chosen}'
     else:
         req['scene'] = f'{pkg}:/{scene}'
+    qsx, info = _run_export(root, exe, req, say, launcher, timeout)
+    info['presets_in_package'] = presets
+    return qsx, info
+
+
+def export_preset_file(preset_rel, vam_root, with_base=True, max_texture=2048, timeout=600, progress=None, launcher=None):
+    """Exports a loose appearance preset (path relative to the VaM folder, e.g. one written by the AI
+    creator) through the background VaM worker. Returns (qsx_path, details)."""
+    root = pathlib.Path(vam_root); say = progress or (lambda f, m: None)
+    if not (root / preset_rel).is_file():
+        raise AutoExportError(f'Preset not found: {preset_rel}')
+    exe = find_vam_exe(root) if launcher is None else None
+    install(root, log=lambda m: say(0.1, m))
+    rid = uuid.uuid4().hex[:12]
+    stem = re.sub(r'[^A-Za-z0-9_-]', '_', pathlib.PurePosixPath(preset_rel).stem)
+    req = {'id': rid, 'output': (AUTO_DIR / f'{stem}_{rid}.qsx.json').as_posix(), 'with_base': with_base, 'max_texture': max_texture,
+           'quit': True, 'settle_seconds': 10, 'preset': pathlib.PurePosixPath(preset_rel).as_posix()}
+    return _run_export(root, exe, req, say, launcher, timeout)
+
+
+def _run_export(root, exe, req, say, launcher, timeout):
+    rid = req['id']; out_rel = req['output']
     auto = root / AUTO_DIR
     for stale in ('alive.txt', 'request.json'):
         (auto / stale).unlink(missing_ok=True)
@@ -130,7 +152,7 @@ def export_with_vam(var_path, vam_root, preset=None, with_base=True, max_texture
             if done.exists():
                 qsx = root / out_rel
                 say(0.55, f'VaM export finished in {time.time() - t0:.0f} s')
-                return qsx, {'request': req, 'seconds': round(time.time() - t0, 1), 'presets_in_package': presets}
+                return qsx, {'request': req, 'seconds': round(time.time() - t0, 1)}
             if err.exists():
                 raise AutoExportError('VaM export failed at ' + err.read_text(errors='replace').strip())
             if proc.poll() is not None and not done.exists():

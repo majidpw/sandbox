@@ -214,6 +214,12 @@ def build_parser():
                    help='required for Hub downloads: you confirm you are 18+ and accept the VaM Hub terms and package licenses')
     w = s.add_parser('vam-deps', help='List what a VaM preset/package references and whether it resolves locally')
     w.add_argument('input', type=P); w.add_argument('--vam-root')
+    c = s.add_parser('ai-create', help='Describe a character in words -> AI builds it from your VaM parts -> Quest GLB')
+    c.add_argument('description'); c.add_argument('output', type=P); c.add_argument('--vam-root', required=True)
+    c.add_argument('--backend', choices=['claude', 'local'], default='claude')
+    c.add_argument('--model', help='Claude model id (default claude-opus-5-5) or local model name (default llama3.1)')
+    c.add_argument('--local-url', help='Local AI server: Ollama http://127.0.0.1:11434 or an OpenAI-style .../v1 URL')
+    c.add_argument('--mode', choices=['quest', 'high'], default='quest')
     return p
 
 
@@ -238,6 +244,14 @@ def run(argv):
                                     progress=lambda f, m: sys.__stderr__.write(f'[{f:4.0%}] {m}\n') if sys.__stderr__ else None)
             r = pipeline.auto_convert(args.var, args.output, opts, hub_consent=args.hub_consent, download_dependencies=not args.no_download, proxy=args.proxy or None)
             brief = {k: r.get(k) for k in ('status', 'error', 'output', 'warnings')}; brief['auto'] = r.get('auto'); brief['report'] = str(args.output) + '.report.md'
+            return (0 if r.get('status') == 'ok' else 1), json.dumps(brief, indent=2, default=str)
+        elif args.cmd == 'ai-create':
+            from vam import pipeline
+            opts = pipeline.Options(mode=args.mode, vam_root=args.vam_root,
+                                    progress=lambda f, m: sys.__stderr__.write(f'[{f:4.0%}] {m}\n') if sys.__stderr__ else None)
+            # Claude key: ANTHROPIC_API_KEY environment variable (never a command-line argument).
+            r = pipeline.ai_create(args.description, args.output, opts, backend=args.backend, model=args.model, local_url=args.local_url)
+            brief = {k: r.get(k) for k in ('status', 'error', 'output', 'warnings')}; brief['ai'] = r.get('ai'); brief['report'] = str(args.output) + '.report.md'
             return (0 if r.get('status') == 'ok' else 1), json.dumps(brief, indent=2, default=str)
         elif args.cmd == 'vam-deps':
             from vam import pipeline

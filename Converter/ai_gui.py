@@ -1,0 +1,182 @@
+"""'AI creator' tab: describe a character, the AI builds it from parts installed in your VaM, the converter
+exports and converts it to a Quest GLB (with thumbnail), ready for 'Send to Quest'."""
+import os, pathlib, queue, threading, tkinter as tk
+from tkinter import ttk, filedialog, messagebox
+
+from vam_gui import load_settings, save_settings
+
+EXAMPLES = ['Tall athletic woman in her thirties, short red hair, freckles, green summer dress and sandals',
+            'Elegant businesswoman, long dark hair in a bun, navy blazer and pencil skirt, heels',
+            'Sporty young adult runner, ponytail, tank top, leggings and trainers, light tan skin']
+
+
+class AITab(ttk.Frame):
+    def __init__(self, master):
+        super().__init__(master, padding=14)
+        s = load_settings()
+        self.vam = tk.StringVar(value=s.get('vam_root', ''))
+        self.dst = tk.StringVar(value=s.get('ai_output_dir', str(pathlib.Path.home() / 'Downloads')))
+        self.backend = tk.StringVar(value=s.get('ai_backend', 'claude'))
+        self.key = tk.StringVar(value=s.get('ai_key', ''))
+        self.remember_key = tk.BooleanVar(value=bool(s.get('ai_key')))
+        self.model = tk.StringVar(value=s.get('ai_model', ''))
+        self.local_url = tk.StringVar(value=s.get('ai_local_url', 'http://127.0.0.1:11434'))
+        self.mode = tk.StringVar(value=s.get('mode', 'quest'))
+        self.q = queue.Queue(); self.busy = False; self.last = None
+        self.columnconfigure(1, weight=1)
+        ttk.Label(self, text='AI character creator', font=('Segoe UI', 17, 'bold')).grid(row=0, columnspan=3, sticky='w')
+        ttk.Label(self, text='Describe a character. The AI picks a look, skin, hair, clothing and body/face morphs from what is installed '
+                             'in your VaM,\nwrites a normal VaM preset (Custom/Atom/Person/Appearance/QuestSandboxAI) and converts it to a Quest GLB.').grid(row=1, columnspan=3, sticky='w', pady=(0, 8))
+        ttk.Label(self, text='Description').grid(row=2, column=0, sticky='nw')
+        self.desc = tk.Text(self, height=4, wrap='word'); self.desc.grid(row=2, column=1, columnspan=2, sticky='ew', padx=6)
+        self.desc.insert('1.0', s.get('ai_last_description', EXAMPLES[0]))
+        ex = ttk.Frame(self); ex.grid(row=3, column=1, sticky='w', padx=6)
+        for i, e in enumerate(EXAMPLES):
+            ttk.Button(ex, text=f'Example {i + 1}', command=lambda e=e: (self.desc.delete('1.0', 'end'), self.desc.insert('1.0', e))).pack(side='left', padx=(0, 6))
+        for row, label, var, cmd in [(4, 'VaM folder', self.vam, self.pick_vam), (5, 'Save GLB in', self.dst, self.pick_dst)]:
+            ttk.Label(self, text=label).grid(row=row, column=0, sticky='w', pady=3)
+            ttk.Entry(self, textvariable=var).grid(row=row, column=1, sticky='ew', padx=6)
+            ttk.Button(self, text='Browse…', command=cmd).grid(row=row, column=2)
+        ai = ttk.LabelFrame(self, text='AI', padding=8); ai.grid(row=6, columnspan=3, sticky='ew', pady=8); ai.columnconfigure(2, weight=1)
+        ttk.Radiobutton(ai, text='Claude (internet, your API key)', variable=self.backend, value='claude').grid(row=0, column=0, sticky='w')
+        ttk.Label(ai, text='API key').grid(row=0, column=1, sticky='e', padx=(16, 4))
+        ttk.Entry(ai, textvariable=self.key, show='•').grid(row=0, column=2, sticky='ew')
+        ttk.Checkbutton(ai, text='Remember on this PC', variable=self.remember_key).grid(row=0, column=3, padx=6)
+        ttk.Radiobutton(ai, text='Local AI on this PC (Ollama / LM Studio)', variable=self.backend, value='local').grid(row=1, column=0, sticky='w')
+        ttk.Label(ai, text='Server').grid(row=1, column=1, sticky='e', padx=(16, 4))
+        ttk.Entry(ai, textvariable=self.local_url).grid(row=1, column=2, sticky='ew')
+        ttk.Label(ai, text='Model (optional)').grid(row=2, column=1, sticky='e', padx=(16, 4), pady=(4, 0))
+        ttk.Entry(ai, textvariable=self.model).grid(row=2, column=2, sticky='ew', pady=(4, 0))
+        ttk.Label(ai, text='Claude default: claude-opus-5-5 · Local default: llama3.1 · LM Studio: use http://127.0.0.1:1234/v1').grid(row=3, column=0, columnspan=4, sticky='w', pady=(4, 0))
+        opts = ttk.Frame(self); opts.grid(row=7, columnspan=3, sticky='w')
+        ttk.Radiobutton(opts, text='Quest-optimized', variable=self.mode, value='quest').pack(side='left')
+        ttk.Radiobutton(opts, text='High fidelity', variable=self.mode, value='high').pack(side='left', padx=8)
+        bar = ttk.Frame(self); bar.grid(row=8, columnspan=3, sticky='w', pady=6)
+        self.b_scan = ttk.Button(bar, text='Scan my VaM', command=self.scan); self.b_scan.pack(side='left', padx=(0, 8))
+        self.b_create = ttk.Button(bar, text='Create character', command=self.create); self.b_create.pack(side='left', padx=(0, 8))
+        self.b_send = ttk.Button(bar, text='Send to Quest (USB)', command=self.send, state='disabled'); self.b_send.pack(side='left')
+        self.progress = ttk.Progressbar(self, maximum=1.0); self.progress.grid(row=9, columnspan=3, sticky='ew', pady=4)
+        self.step = ttk.Label(self, text='Idle'); self.step.grid(row=10, columnspan=3, sticky='w')
+        self.log = tk.Text(self, wrap='word', height=12); self.log.grid(row=11, columnspan=3, sticky='nsew'); self.rowconfigure(11, weight=1)
+        self.write('Uses only parts installed in your VaM. Adults only; no likenesses of real people. '
+                   'With Claude, your description and the list of your installed part names are sent to the Claude API.')
+        self.after(100, self.poll)
+
+    def pick_vam(self):
+        p = filedialog.askdirectory(title='VaM installation folder (contains AddonPackages and Custom)')
+        if p:
+            self.vam.set(p)
+
+    def pick_dst(self):
+        p = filedialog.askdirectory(title='Folder for the created GLBs')
+        if p:
+            self.dst.set(p)
+
+    def write(self, s):
+        self.log.insert('end', str(s) + '\n'); self.log.see('end')
+
+    def remember(self, description):
+        s = load_settings()
+        s.update({'vam_root': self.vam.get(), 'ai_output_dir': self.dst.get(), 'ai_backend': self.backend.get(), 'ai_model': self.model.get(),
+                  'ai_local_url': self.local_url.get(), 'ai_last_description': description,
+                  'ai_key': self.key.get().strip() if self.remember_key.get() else ''})
+        save_settings(s)
+
+    def background(self, fn):
+        if self.busy:
+            return
+        self.busy = True
+        for b in (self.b_scan, self.b_create):
+            b['state'] = 'disabled'
+
+        def run():
+            try:
+                self.q.put(fn())
+            except Exception as e:
+                self.q.put(('error', f'{type(e).__name__}: {e}'))
+        threading.Thread(target=run, daemon=True).start()
+
+    def progress_cb(self, f, m):
+        self.q.put(('progress', (f, m)))
+
+    def scan(self):
+        root = self.vam.get().strip()
+        if not root:
+            messagebox.showinfo('VaM folder', 'Choose your VaM folder first.'); return
+        from vam import ai_creator
+
+        def job():
+            cat = ai_creator.scan(root, progress=lambda m: self.q.put(('log', m)))
+            return ('final', f'Your VaM: {cat.summary()}. Looks: ' + ', '.join(x['name'] for x in cat.looks[:12]) + (' …' if len(cat.looks) > 12 else ''))
+        self.background(job)
+
+    def create(self):
+        desc = self.desc.get('1.0', 'end').strip(); root = self.vam.get().strip()
+        if not desc or not root:
+            messagebox.showinfo('AI creator', 'Enter a description and choose your VaM folder.'); return
+        backend = self.backend.get(); key = self.key.get().strip() or None
+        if backend == 'claude' and not key and not os.environ.get('ANTHROPIC_API_KEY'):
+            messagebox.showinfo('Claude API key', 'Paste your Anthropic API key (console.anthropic.com > API keys), or choose Local AI.'); return
+        self.remember(desc)
+        from vam import pipeline
+        out = pathlib.Path(self.dst.get() or '.') / 'AI_character.quest.glb'
+        opts = pipeline.Options(mode=self.mode.get(), vam_root=root, progress=self.progress_cb)
+
+        def job():
+            r = pipeline.ai_create(desc, out, opts, backend=backend, api_key=key, model=self.model.get().strip() or None,
+                                   local_url=self.local_url.get().strip() or None)
+            name = ((r.get('ai') or {}).get('plan') or {}).get('name')
+            if r.get('status') == 'ok' and name:   # name the files after the character
+                final = out.with_name(name.replace(' ', '_') + '.quest.glb')
+                for suffix in ('', '.report.json', '.report.md'):
+                    src = pathlib.Path(str(out) + suffix)
+                    if src.exists():
+                        src.replace(pathlib.Path(str(final) + suffix))
+                for suffix in ('.thumb.png', '.preview.png'):
+                    src = out.with_suffix(suffix)
+                    if src.exists():
+                        src.replace(final.with_suffix(suffix))
+                r['output'] = str(final)
+            return ('report', r)
+        self.write(f'Creating: {desc}')
+        self.background(job)
+
+    def send(self):
+        if not self.last:
+            return
+
+        def job():
+            import transfer
+            return ('final', transfer.Adb().push(self.last, 'character'))
+        self.background(job)
+
+    def poll(self):
+        try:
+            while True:
+                kind, payload = self.q.get_nowait()
+                if kind == 'progress':
+                    f, m = payload; self.progress['value'] = f; self.step['text'] = m; continue
+                if kind == 'log':
+                    self.write(payload); continue          # progress note: the job is still running
+                if kind == 'final':
+                    self.write(payload)
+                elif kind == 'error':
+                    self.write('Error: ' + payload); messagebox.showerror('AI creator', payload)
+                elif kind == 'report':
+                    r = payload
+                    ai = r.get('ai') or {}; plan = ai.get('plan') or {}
+                    if plan:
+                        self.write(f"AI chose: {plan.get('name')} - {plan.get('notes', '')}")
+                    if r.get('status') == 'ok':
+                        self.last = r['output']; self.b_send['state'] = 'normal'
+                        self.write(f"Done: {r['output']}  (report: {r['output']}.report.md)")
+                    else:
+                        self.write('Failed: ' + str(r.get('error'))); messagebox.showerror('AI creator', str(r.get('error')))
+                    self.progress['value'] = 1.0 if r.get('status') == 'ok' else 0
+                    self.step['text'] = 'Done' if r.get('status') == 'ok' else 'Failed - see the log'
+                self.busy = False
+                for b in (self.b_scan, self.b_create):
+                    b['state'] = 'normal'
+        except queue.Empty:
+            pass
+        self.after(150, self.poll)

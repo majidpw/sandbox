@@ -58,6 +58,19 @@ def markdown(r):
         L += ['## Clothing fit', ''] + [f"- {c['mesh']}: {c['vertices_pushed_outside_body']} vertices moved outside the body surface" for c in r['clothing_fit']] + ['']
     if r.get('expressions'):
         L += ['## Facial expressions', '', 'Morph targets: ' + (', '.join(r['expressions']['morph_targets']) or 'none'), '']
+    ai = r.get('ai')
+    if ai:
+        p = ai.get('plan') or {}
+        L += ['## AI creator', '', f"Description: {ai.get('description')}", f"AI: {ai.get('backend')}",
+              f"Catalog scanned: {ai.get('catalog')}"]
+        if p:
+            L += [f"Character: **{p.get('name')}** - {p.get('notes', '')}", f"Preset written: `{ai.get('preset')}`",
+                  f"Base look: `{p.get('base_look') or 'default'}`; skin: `{p.get('skin') or 'from base'}`"]
+            L += [f"- hair: `{h}`" for h in p.get('hair', [])] + [f"- clothing: `{c}`" for c in p.get('clothing', [])]
+            L += [f"- morph {m['name']} = {m['value']}" for m in p.get('morphs', [])]
+            if p.get('dropped'):
+                L.append(f"Skipped (not installed): {', '.join(p['dropped'][:20])}")
+        L.append('')
     a = r.get('auto')
     if a:
         L += ['## Automatic mode', '', f"Package: `{a.get('package')}`"]

@@ -100,3 +100,25 @@ Hub lookups and downloads then go through that HTTP(S) proxy (`host:port`, `http
 field at any time (your value is remembered; empty = system proxy settings, CLI `--proxy ''`). A proxy containing a password is
 not saved to the settings file, and passwords are masked in reports. Use only a proxy you are
 permitted to use, in line with the law where you are.
+
+## AI creator (describe a character)
+ModelConverter > **AI creator** tab (CLI: `ai-create "description" out.glb --vam-root <VaM> [--backend claude|local]`).
+
+1. **Scan my VaM** lists the appearance presets, skin presets, hair, clothing and custom morphs installed in
+   your VaM (`AddonPackages` and loose `Custom/` files).
+2. Type a description and press **Create character**. The AI chooses a starting look, skin, hair, clothing and
+   morph values **only from that list**; anything it names that is not installed is skipped and reported.
+3. The converter writes a normal VaM preset to `Custom/Atom/Person/Appearance/QuestSandboxAI/<Name>.vap`
+   (open it in VaM to fine-tune), exports it with VaM in the background and converts it to `<Name>.quest.glb`
+   with a thumbnail. **Send to Quest** copies both to the headset.
+
+AI choices:
+- **Claude** (internet): paste your Anthropic API key (console.anthropic.com). Your description and the names
+  of your installed parts are sent to the Claude API; nothing else. Model: `claude-opus-5-5` (change in *Model*).
+  The key is saved only if *Remember on this PC* is ticked (in `%APPDATA%\QuestSandbox\converter.json`).
+  CLI: set `ANTHROPIC_API_KEY` in the environment.
+- **Local AI** (private, free): run Ollama (`http://127.0.0.1:11434`, e.g. `ollama pull llama3.1`) or LM Studio
+  (`http://127.0.0.1:1234/v1`). Small local models see a shorter morph list and make simpler choices.
+
+Limits: built-in VaM morphs are not listed (only morph files from packages / Custom); hair colour and skin
+tone come from the chosen presets. Characters are adults, and real people's likenesses are refused.

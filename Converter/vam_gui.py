@@ -142,7 +142,7 @@ class VaMTab(ttk.Frame):
         self.log.insert('end', str(s) + '\n'); self.log.see('end')
 
     def remember(self):
-        save_settings({'vam_root': self.vam.get(), 'base_qsx': self.base.get(), 'mode': self.mode.get(), 'texture_size': int(self.tex.get() or 0), 'expressions': self.expr.get(),
+        save_settings({**load_settings(), 'vam_root': self.vam.get(), 'base_qsx': self.base.get(), 'mode': self.mode.get(), 'texture_size': int(self.tex.get() or 0), 'expressions': self.expr.get(),
                        'automatic': self.automatic.get(), 'download_deps': self.download.get(), 'hub_consent': self.hub_consent,
                        'proxy': '' if '@' in self.proxy.get() else self.proxy.get().strip()})
 

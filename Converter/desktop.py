@@ -28,6 +28,12 @@ class App(BaseTk):
         except Exception as e:  # keep the general converter usable if numpy/Pillow are missing
             err = ttk.Frame(tabs, padding=18); ttk.Label(err, text=f'VaM character tools unavailable: {e}').pack()
             tabs.add(err, text='VaM character')
+        try:
+            import ai_gui
+            tabs.add(ai_gui.AITab(tabs), text='AI creator')
+        except Exception as e:
+            err = ttk.Frame(tabs, padding=18); ttk.Label(err, text=f'AI creator unavailable: {e}').pack()
+            tabs.add(err, text='AI creator')
         frame = ttk.Frame(tabs, padding=18); frame.columnconfigure(1, weight=1)
         tabs.add(frame, text='Exported mesh / GLB tools')
         ttk.Label(frame, text='Local model converter', font=('Segoe UI', 19, 'bold')).grid(row=0, columnspan=3, sticky='w', pady=(0, 6))

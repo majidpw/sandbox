@@ -728,3 +728,51 @@ def auto_convert(var_path, output_glb, opts, hub_consent=False, download_depende
                                                  ', '.join(m['package'] if isinstance(m, dict) else m for m in missing) + '. Items from them may be missing in the export.')
     _write_report(output_glb, report)
     return report
+
+
+def ai_create(description, output_glb, opts, backend='claude', api_key=None, model=None, local_url=None, planner=None, launcher=None):
+    """Describe a character -> AI picks parts installed in the user's VaM -> VaM appearance preset
+    (Custom/Atom/Person/Appearance/QuestSandboxAI/) -> background VaM export -> Quest GLB.
+    planner: override for tests (callable(description, catalog) -> raw plan dict)."""
+    from . import ai_creator as ai, auto
+    log = Log(opts.progress)
+    details = {'description': description, 'backend': backend}
+    try:
+        if not opts.vam_root:
+            raise ConversionError('Select your VaM folder (the one with VaM.exe and AddonPackages).')
+        if not description.strip():
+            raise ConversionError('Describe the character first.')
+        log(0.02, 'Scanning your VaM folder for looks, skins, hair, clothing and morphs')
+        cat = ai.scan(opts.vam_root, progress=lambda m: log(0.05, m))
+        details['catalog'] = cat.summary()
+        if not (cat.looks or cat.morphs or cat.clothing or cat.hair):
+            raise ConversionError('No looks, clothing, hair or morphs found in the VaM folder (AddonPackages or Custom).')
+        log(0.08, 'Asking the AI to design the character (Claude)' if backend == 'claude' else f'Asking the local AI ({model or "llama3.1"})')
+        if planner:
+            raw = planner(description, cat)
+        elif backend == 'claude':
+            raw = ai.plan_with_claude(description, cat, api_key=api_key, model=model or ai.DEFAULT_CLAUDE_MODEL)
+        else:
+            raw = ai.plan_with_local(description, cat, url=local_url or ai.DEFAULT_LOCAL_URL, model=model or 'llama3.1')
+        plan = ai.clean_plan(raw, cat)
+        details['plan'] = plan
+        log(0.15, f"AI plan: {plan['name']} - {len(plan['clothing'])} clothing, {len(plan['hair'])} hair, {len(plan['morphs'])} morphs. {plan['notes']}")
+        rel = ai.build_preset(plan, cat, opts.vam_root)
+        details['preset'] = rel
+        log(0.2, f'Wrote VaM preset {rel} (you can open and adjust it in VaM)')
+        cap = 4096 if opts.mode == 'high' else 2048
+        qsx_path, info = auto.export_preset_file(rel, opts.vam_root, max_texture=cap, progress=lambda f, m: log(f, m), launcher=launcher)
+        details['vam_export'] = info
+        fwd = opts.progress
+        opts.progress = (lambda f, m: fwd(0.55 + f * 0.45, m)) if fwd else None
+        report = convert(qsx_path, output_glb, opts)
+        opts.progress = fwd
+    except (ConversionError, ai.CreatorError, auto.AutoExportError, OSError) as e:
+        report = {'status': 'failed', 'error': str(e), 'input': description, 'output': str(output_glb), 'mode': opts.mode,
+                  'converter': CONVERTER_VERSION, 'warnings': [], 'unsupported': []}
+    report['ai'] = details
+    dropped = (details.get('plan') or {}).get('dropped') or []
+    if dropped:
+        report.setdefault('warnings', []).append(f'{len(dropped)} item(s) suggested by the AI are not installed and were skipped.')
+    _write_report(output_glb, report)
+    return report

@@ -65,7 +65,7 @@ jobs:
           $d1 = (Resolve-Path 'blender_export.py').Path + ';.'
           $d2 = (Resolve-Path 'blender_weights.py').Path + ';.'
           $common = @('--noconfirm', '--clean', '--onefile', '--add-data', $d1, '--add-data', $d2, '--add-data', $d3, '--distpath', '..\dist', '--workpath', '..\build\pyi', '--specpath', '..\build\pyi')
-          $vam = @('--collect-submodules', 'vam', '--hidden-import', 'vam_gui', '--hidden-import', 'PIL.ImageTk', '--collect-all', 'tkinterdnd2')
+          $vam = @('--collect-submodules', 'vam', '--hidden-import', 'vam_gui', '--hidden-import', 'ai_gui', '--collect-submodules', 'anthropic', '--hidden-import', 'PIL.ImageTk', '--collect-all', 'tkinterdnd2')
           foreach ($spec in @(@('--windowed','ModelConverter','modelconverter.py'), @('--console','ModelConverterCLI','modelconverter.py'),
                               @('--windowed','ModelTransfer','transfer.py'), @('--console','ModelTransferCLI','transfer.py'))) {
             $extra = if ($spec[2] -eq 'modelconverter.py') { $vam } else { @() }
