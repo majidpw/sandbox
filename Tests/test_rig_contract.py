@@ -95,17 +95,17 @@ class BlenderWeights(unittest.TestCase):
 
 class DuplicateBodies(unittest.TestCase):
     def test_vam_merged_body_is_dropped(self):
-        from vam import pipeline
-        class M:
-            def __init__(s, name, v): s.name, s.kind, s.vertices = name, 'body', v
+        from vam import pipeline, qsx
+        def M(name, v):   # the real mesh type (its == compared arrays and crashed on VaM's merged body)
+            return qsx.QMesh(name, 'body', np.asarray(v, np.float32), np.zeros((len(v), 2), np.float32))
         rng = np.random.default_rng(3)
         body = M('body', rng.uniform(-.3, .3, (500, 3)))
         graft = M('graft', rng.uniform(1, 1.1, (60, 3)))                     # a separate part, not on the body
         merged = M('merged', np.vstack([body.vertices, graft.vertices]))     # VaM merged mesh = body + graft
         class Ch: pass
-        ch = Ch(); ch.meshes = [body, graft, merged]
+        ch = Ch(); ch.meshes = [graft, body, merged]
         dropped = pipeline.drop_overlapping_body_meshes(ch, body)
-        self.assertEqual([m.name for m in ch.meshes], ['body', 'graft'])
+        self.assertEqual(sorted(m.name for m in ch.meshes), ['body', 'graft'])
         self.assertEqual(len(dropped), 1)
 
 

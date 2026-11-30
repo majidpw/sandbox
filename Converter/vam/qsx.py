@@ -21,7 +21,7 @@ def b64(a, dtype):
     return base64.b64encode(np.ascontiguousarray(a, dtype=dtype).tobytes()).decode('ascii')
 
 
-@dataclass
+@dataclass(eq=False)   # identity equality: fields hold numpy arrays (== on them raised 'operands could not be broadcast')
 class QMaterial:
     name: str
     shader: str = ''
@@ -33,7 +33,7 @@ class QMaterial:
     render_queue: int = 2000
 
 
-@dataclass
+@dataclass(eq=False)   # identity equality: fields hold numpy arrays (== on them raised 'operands could not be broadcast')
 class QMesh:
     name: str
     kind: str
@@ -51,7 +51,7 @@ class QMesh:
     weight_source: str = ''
 
 
-@dataclass
+@dataclass(eq=False)   # identity equality: fields hold numpy arrays (== on them raised 'operands could not be broadcast')
 class QBone:
     name: str
     parent: int
@@ -59,7 +59,7 @@ class QBone:
     rotation: np.ndarray  # x,y,z,w (Unity)
 
 
-@dataclass
+@dataclass(eq=False)   # identity equality: fields hold numpy arrays (== on them raised 'operands could not be broadcast')
 class QCharacter:
     source: str
     atom: str = 'Person'

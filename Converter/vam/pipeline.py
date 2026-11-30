@@ -23,7 +23,7 @@ from .morphs import load_morph, read_vmb, read_vmi, resolve_values, apply_morphs
 from .vamfs import VaMFileSystem, ResolveError
 
 HERE = pathlib.Path(getattr(sys, '_MEIPASS', pathlib.Path(__file__).resolve().parent.parent))
-CONVERTER_VERSION = '0.7.3'
+CONVERTER_VERSION = '0.7.4'
 QUEST_TRIANGLE_BUDGET = 300000
 MORPH_LIMIT = {'quest': 16, 'high': 64}
 
@@ -325,7 +325,7 @@ def drop_overlapping_body_meshes(ch, body, tol=.004, share=.8):
             _, dist = wt.Grid(mv).knn(body_v, 1)
             dup = np.mean(dist[:, 0] < tol) >= share
         if dup:
-            ch.meshes.remove(m); dropped.append(f'{m.name} ({len(m.vertices)} vertices)')
+            ch.meshes = [x for x in ch.meshes if x is not m]; dropped.append(f'{m.name} ({len(m.vertices)} vertices)')
     return dropped
 
 
