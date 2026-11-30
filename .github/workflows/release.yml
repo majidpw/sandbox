@@ -1,0 +1,62 @@
+# Publishes build outputs (artifacts of a finished "Quest build & verify" run) as a GitHub Release:
+# fast CDN downloads, resumable, no sign-in for a public repo. Run from the Actions tab or the API.
+name: Publish release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Run id of the finished build whose artifacts to publish'
+        required: true
+      tag:
+        description: 'Release tag, e.g. converter-v0.7.0'
+        required: true
+      title:
+        description: 'Release title'
+        required: true
+      artifacts:
+        description: 'Space-separated artifact names (e.g. "ModelConverter ModelTransfer QuestSandbox.apk")'
+        required: true
+        default: 'ModelConverter'
+      notes:
+        description: 'Release notes (markdown)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifacts and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ inputs.run_id }}
+          TAG: ${{ inputs.tag }}
+          TITLE: ${{ inputs.title }}
+          NAMES: ${{ inputs.artifacts }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          sha=$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq .head_sha)
+          mkdir -p art out
+          for name in $NAMES; do
+            gh run download "$RUN_ID" -R "$REPO" -n "$name" -D "art/$name"
+            files=$(find "art/$name" -type f | wc -l)
+            if [ "$files" -eq 1 ] && [[ "$(find "art/$name" -type f)" == *.apk ]]; then
+              cp "$(find "art/$name" -type f)" "out/$(basename "$(find "art/$name" -type f)")"   # single APK: publish as-is
+            else
+              (cd "art/$name" && zip -qr "../../out/$name-$TAG.zip" .)
+            fi
+          done
+          ls -la out
+          if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/* -R "$REPO" --clobber
+          else
+            gh release create "$TAG" out/* -R "$REPO" --target "$sha" --title "$TITLE" --notes "${NOTES:-Built by run https://github.com/$REPO/actions/runs/$RUN_ID}"
+          fi
+          echo "::notice title=Release::https://github.com/$REPO/releases/tag/$TAG"
